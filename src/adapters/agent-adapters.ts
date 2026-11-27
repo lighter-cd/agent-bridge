@@ -10,7 +10,8 @@
 import { execFile, execFileSync, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
+import Database from 'better-sqlite3';
 import type {
   AgentCapability,
   AgentListItem,
@@ -87,6 +88,24 @@ export interface AgentDef {
     envKey?: string;
     envs: string[];
     files: string[];
+    /**
+     * 仅当 SQLite 凭据库不可用时才作为证据的旧版文件。
+     * 典型场景：opencode v2 升级后仍会把 v1 的 auth.json 留在磁盘上，但已不再读取它；
+     * 若把它和 v2 凭据库并列探测，就会把「库里没 key」误报成「已就绪」。
+     */
+    legacyFiles?: string[];
+    /**
+     * 本地 SQLite 凭据库（opencode v2+）。以只读方式打开，只判断表里有没有
+     * 满足 `where` 的记录，**不读取、不保留、不上传 value 内容**。
+     */
+    sqlite?: {
+      /** 候选数据库路径（按顺序取第一个可读的库）。 */
+      paths: string[];
+      /** 凭据表名。 */
+      table: string;
+      /** 判定「确实存了凭据」的条件；列名/常量只来自本文件，不接受外部输入。 */
+      where: string;
+    };
     /** Windows 凭据管理器中的固定 target；只探测存在性，不读取秘密。 */
     windowsTargets?: string[];
     /** 官方只读登录状态命令；使用当前适配器 bin，只认退出码，不保留输出。 */
@@ -97,6 +116,23 @@ export interface AgentDef {
 
 const home = (): string => homedir();const appData = (): string => process.env.APPDATA ?? join(home(), 'AppData', 'Roaming');
 const localAppData = (): string => process.env.LOCALAPPDATA ?? join(home(), 'AppData', 'Local');
+const dataHome = (): string => process.env.XDG_DATA_HOME ?? join(home(), '.local', 'share');
+
+/**
+ * opencode v2 的凭据库路径。官方文档：默认 `~/.local/share/opencode/opencode.db`，
+ * `XDG_DATA_HOME` / `OPENCODE_DB` 可改写；OpenCode 在三大平台都用 XDG 布局，
+ * `%LOCALAPPDATA%` 只作为历史兼容候选（与 auth.json 的探测范围保持一致）。
+ */
+const opencodeDbPaths = (): string[] => {
+  const paths: string[] = [];
+  const explicit = (process.env.OPENCODE_DB ?? '').trim();
+  if (explicit) {
+    paths.push(isAbsolute(explicit) ? explicit : join(dataHome(), 'opencode', explicit));
+  }
+  paths.push(join(dataHome(), 'opencode', 'opencode.db'));
+  paths.push(join(localAppData(), 'opencode', 'opencode.db'));
+  return [...new Set(paths)];
+};
 
 const DSH_HOME = (): string => process.env.DSH_HOME ?? join(home(), '.dsh');
 
@@ -245,12 +281,24 @@ export const AGENTS: AgentDef[] = [
     credential: {
       envs: ['OPENCODE_API_KEY'],
       files: [
-        join(home(), '.local', 'share', 'opencode', 'auth.json'),
-        join(localAppData(), 'opencode', 'auth.json'),
         // 2026-11-24 实测：自定义 provider apiKey 落在 ~/.config/opencode/opencode.json
         //（该配置下 TUI 正常可用、auth.json 不存在）——不探测它会把可用工具稳定误报成缺凭据。
+        // v2 仍支持 opencode.json 里的 provider apiKey（只是数据库里的已存凭据优先级更高）。
         join(home(), '.config', 'opencode', 'opencode.json'),
       ],
+      // v1 的登录态。v2 只在升级时一次性导入 auth.json，之后继续留在磁盘上但不再读取；
+      // 因此它只在 v2 数据库不可读 / 没有 credential 表时才算证据。
+      legacyFiles: [
+        join(home(), '.local', 'share', 'opencode', 'auth.json'),
+        join(localAppData(), 'opencode', 'auth.json'),
+      ],
+      // v2+：API key / OAuth token 存在 SQLite 的 credential 表（不再写 auth.json）。
+      // 只读打开、只查是否存在非空记录；不读取 value 内容，也不修改数据库。
+      sqlite: {
+        paths: opencodeDbPaths(),
+        table: 'credential',
+        where: 'integration_id IS NOT NULL AND length(trim(value)) > 0',
+      },
       loginCommand: 'opencode auth login',
     },
   },
@@ -734,7 +782,9 @@ function scanBinDirs(name: string): string | undefined {
 
 // ---------- 版本与凭据 ----------
 
-const VERSION_RE = /\b(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\b/;
+// 版本号可能带 `v` 前缀（如 opencode 的 "opencode v2.3.2"）。`v` 与数字都是单词字符，
+// 若要求数字前必须是 \b，整段会被跳过；这里让 \b 约束在可选的 `v` 之前。
+const VERSION_RE = /\bv?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\b/;
 
 export interface VersionProbe {
   ok: boolean;
@@ -807,16 +857,72 @@ export interface CredentialProbe {
   source?: string;
 }
 
+interface SqliteProbeResult {
+  /** 库和凭据表都读到了（哪怕 0 行）：新存储已接管，旧的 legacyFiles 不再算证据。 */
+  established: boolean;
+  /** 表里至少有一条满足条件的凭据（只判断存在性，不取值）。 */
+  found: boolean;
+  path?: string;
+}
+
+function probeSqliteCredential(spec: NonNullable<AgentDef['credential']['sqlite']>): SqliteProbeResult {
+  const table = `"${spec.table.replaceAll('"', '""')}"`;
+  for (const path of spec.paths) {
+    if (!existsSync(path)) continue;
+    let db: InstanceType<typeof Database> | undefined;
+    try {
+      // readonly：绝不写库、不触发迁移，也不碰 -wal/-shm 中的数据内容。
+      db = new Database(path, { readonly: true, fileMustExist: true, timeout: 1_000 });
+      const row = db.prepare(`SELECT 1 FROM ${table} WHERE ${spec.where} LIMIT 1`).get();
+      return { established: true, found: row !== undefined, path };
+    } catch {
+      // 表不存在（v1 布局）、库被正在运行的服务占用或文件损坏：换下一个候选，
+      // 全部失败则 established=false，回退到 legacyFiles，绝不据此伪造 configured。
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // 关闭失败不影响存在性结论
+      }
+    }
+  }
+  return { established: false, found: false };
+}
+
 export function probeCredential(def: AgentDef): CredentialProbe {
   for (const name of def.credential.envs) {
     if ((process.env[name] ?? '').trim()) return { status: 'configured', source: `env:${name}` };
   }
+
+  const sqlite = def.credential.sqlite;
+  const sqliteResult = sqlite ? probeSqliteCredential(sqlite) : { established: false, found: false };
+  if (sqliteResult.found) {
+    return {
+      status: 'configured',
+      source: `sqlite:${(sqliteResult.path ?? '').replace(home(), '~')}`,
+    };
+  }
+
   for (const file of def.credential.files) {
     if (existsSync(file)) {
       return { status: 'configured', source: `file:${file.replace(home(), '~')}` };
     }
   }
-  const hasEvidence = def.credential.envs.length > 0 || def.credential.files.length > 0;
+
+  // v2 凭据库已建立（表可读）时，v1 遗留的 auth.json 不再被 CLI 读取，不能当作证据。
+  if (!sqliteResult.established) {
+    for (const file of def.credential.legacyFiles ?? []) {
+      if (existsSync(file)) {
+        return { status: 'configured', source: `file:${file.replace(home(), '~')}` };
+      }
+    }
+  }
+
+  const hasEvidence =
+    def.credential.envs.length > 0 ||
+    def.credential.files.length > 0 ||
+    (def.credential.legacyFiles?.length ?? 0) > 0 ||
+    sqlite !== undefined;
   return hasEvidence ? { status: 'missing' } : { status: 'unknown' };
 }
 

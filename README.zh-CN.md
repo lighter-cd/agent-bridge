@@ -34,7 +34,7 @@ AI 编码 Agent（Claude Code、Codex、Antigravity CLI 等）装在开发者的
 - **流式日志** —— 输出按 4 KB 分片即时回传；已结束的运行可在平台侧回看。
 - **连接自愈** —— 15 秒心跳、指数退避（1 秒 → 30 秒）、断线期间的状态消息在重连后补发。
 - **终端任务面板** —— `connect` / `serve` 在 TTY 下显示常驻状态表（四态圆点、各任务当前步骤、耗时、容量水位），主窗口不滚动任务日志；每任务日志在 Web 面板（`serve` 启动控制面后给出地址）点击查看，执行中走 SSE 实时流。
-- **密钥不出本机** —— 不读取、不上传任何 API Key 或凭据文件，只上报「有 / 没有」。
+- **密钥不出本机** —— 不读取、不上传任何 API Key 或凭据内容，只上报「有 / 没有」（opencode v2 只查 SQLite `credential` 表是否存在非空记录）。
 
 ## 安装
 
@@ -42,7 +42,7 @@ AI 编码 Agent（Claude Code、Codex、Antigravity CLI 等）装在开发者的
 npm install -g agent-bridge-service
 ```
 
-要求：**Node.js 24.x**，支持 macOS / Linux / Windows。
+要求：**Node.js >=24**，支持 macOS / Linux / Windows。
 
 从源码安装：
 
@@ -119,9 +119,11 @@ Kimi Code          -                    未装
 
 凭据证据来自环境变量、已知凭据文件或适配器显式登记的 OS keyring 目标。agy 在 Windows 上探测
 `gemini:antigravity`，只上报 `credentialSource = "keyring:gemini:antigravity"`；不会读取或上传秘密。
-Qoder 探测 `~/.qoder/.auth/user` / `QODER_PERSONAL_ACCESS_TOKEN`；opencode 认官方登录态
-`~/.local/share/opencode/auth.json`，也认 `~/.config/opencode/opencode.json` 里自定义 provider 的
-apiKey 配置；kimi 探测 oauth 登录态 `~/.kimi-code/credentials/kimi-code.json` 与自定义 provider
+Qoder 探测 `~/.qoder/.auth/user` / `QODER_PERSONAL_ACCESS_TOKEN`；opencode 2.x 把密钥存在 SQLite 的
+`credential` 表（`~/.local/share/opencode/opencode.db`），bridge 以只读方式打开、只判断是否存在非空记录
+（v1 的 `auth.json` 仅在该库不可用时才作为证据——v2 升级后会保留这个文件，但不再读取它），同时仍认
+`~/.config/opencode/opencode.json` 里自定义 provider 的 apiKey；kimi 探测 oauth 登录态
+`~/.kimi-code/credentials/kimi-code.json` 与自定义 provider
 配置 `~/.kimi-code/config.toml`；minimax 探测 mcode 的 oauth 登录态
 `~/.minimax/auth/prod/cn/mcode-public/auth.json` 与 provider 配置 `~/.minimax/config.yaml`；Trae 使用 `TRAECLI_PERSONAL_ACCESS_TOKEN`
 或官方 `traecli login status` 的退出码，不再把安装目录当成登录凭据，状态命令输出不上报。注意：trae-cli 0.121.3

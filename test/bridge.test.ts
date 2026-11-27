@@ -184,15 +184,22 @@ describe('凭据探测', () => {
     expect(files.some((p) => p.endsWith('.grok/user-settings.json'))).toBe(false);
   });
 
-  it('opencode 的凭据探测覆盖自定义 provider 配置文件', () => {
+  it('opencode 的凭据探测覆盖 v2 SQLite 库、自定义 provider 配置与 v1 auth.json', () => {
     const def = agentDefOf('opencode');
     if (!def) throw new Error('缺少 opencode 适配器');
     const files = def.credential.files.map((p) => p.replace(/\\/g, '/'));
-    // 官方登录态 auth.json + 自定义 provider apiKey 的 opencode.json 两个来源
-    // （2026-11-24 实测：用户在 ~/.config/opencode/opencode.json 配置自定义 key 后 TUI
-    //   正常工作、auth.json 不存在——不探测 config 会把「可用」稳定误报成缺凭据）
-    expect(files.some((p) => p.endsWith('.local/share/opencode/auth.json'))).toBe(true);
+    const legacy = def.credential.legacyFiles?.map((p) => p.replace(/\\/g, '/')) ?? [];
+    // v2 把 API key 存进 SQLite 的 credential 表，不再写 auth.json；
+    // 自定义 provider 的 apiKey 仍可放在 ~/.config/opencode/opencode.json。
+    expect(def.credential.sqlite?.table).toBe('credential');
+    expect(def.credential.sqlite?.paths.some((p) => p.replace(/\\/g, '/').endsWith('/opencode/opencode.db'))).toBe(
+      true,
+    );
     expect(files.some((p) => p.endsWith('.config/opencode/opencode.json'))).toBe(true);
+    // auth.json 只剩 v1 / 升级一次性导入用途：它留在磁盘上但 v2 不再读取，
+    // 因此只能放在 legacyFiles，不能和 v2 凭据库并列探测（否则空库会被残留文件骗成已就绪）。
+    expect(legacy.some((p) => p.endsWith('.local/share/opencode/auth.json'))).toBe(true);
+    expect(files.some((p) => p.endsWith('auth.json'))).toBe(false);
   });
 
   it('kimi 的凭据探测指向 kimi-code 真实使用的 ~/.kimi-code 路径', () => {

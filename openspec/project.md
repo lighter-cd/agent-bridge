@@ -17,7 +17,7 @@ Trae 等 12 个）通过一条**出站 WebSocket** 暴露给远程编排平台�
 
 ## 技术栈（真实识别）
 
-- TypeScript（`strict` + `noUncheckedIndexedAccess`）+ Node `>=24 <25`
+- TypeScript（`strict` + `noUncheckedIndexedAccess`）+ Node `>=24`
 - 构建：`tsc`（无打包器）；测试：Vitest；ESM（NodeNext，相对导入必须带 `.js`）
 - 运行时依赖只有两个：`ws`（WebSocket 客户端）+ `smol-toml`（配置解析）—— 刻意保持极简
 - 无 lint/format 工具链（没有 eslint/prettier/oxlint），代码风格靠 `.harness/rules/code-style.md` 约束

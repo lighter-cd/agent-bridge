@@ -48,8 +48,8 @@ small JSON protocol over HTTP + WebSocket.
   current step per task, elapsed, capacity water level); task logs never scroll the main window. Per-task
   logs live behind a button in the Web dashboard (address printed when `serve` starts the control plane),
   streamed live over SSE while a task is running.
-- **Secrets stay put** — the bridge never reads or uploads API keys or credential files; it only reports
-  whether they exist.
+- **Secrets stay put** — the bridge never reads or uploads API keys or credential contents; it only reports
+  whether they exist (for opencode v2, whether its SQLite `credential` table has a non-empty row).
 
 ## Installation
 
@@ -57,7 +57,7 @@ small JSON protocol over HTTP + WebSocket.
 npm install -g agent-bridge-service
 ```
 
-Requirements: **Node.js 24.x** on macOS, Linux or Windows.
+Requirements: **Node.js >=24** on macOS, Linux or Windows.
 
 From source:
 
@@ -136,9 +136,11 @@ Kimi Code           -                    not installed
 Credential evidence comes from environment variables, known credential files, or explicitly registered OS
 keyring targets. For agy on Windows, the bridge checks `gemini:antigravity` and reports only
 `credentialSource = "keyring:gemini:antigravity"`; it never reads or uploads the secret. Qoder uses
-`~/.qoder/.auth/user` / `QODER_PERSONAL_ACCESS_TOKEN`. opencode accepts either the official
-`~/.local/share/opencode/auth.json` login state or a custom provider apiKey configured in
-`~/.config/opencode/opencode.json`. kimi probes the oauth state `~/.kimi-code/credentials/kimi-code.json`
+`~/.qoder/.auth/user` / `QODER_PERSONAL_ACCESS_TOKEN`. opencode 2.x stores keys in the SQLite
+`credential` table at `~/.local/share/opencode/opencode.db`; the bridge opens it read-only and only
+checks whether a non-empty row exists (the v1 `auth.json` is consulted only when that store is absent,
+because v2 leaves the migrated file on disk but no longer reads it). A custom provider apiKey in
+`~/.config/opencode/opencode.json` is also accepted. kimi probes the oauth state `~/.kimi-code/credentials/kimi-code.json`
 and the custom-provider config `~/.kimi-code/config.toml`. minimax probes mcode's oauth state
 `~/.minimax/auth/prod/cn/mcode-public/auth.json` and the provider config `~/.minimax/config.yaml`. Trae uses `TRAECLI_PERSONAL_ACCESS_TOKEN` or the exit
 code of the official `traecli login status`; installation directories are not treated as credentials, and status
