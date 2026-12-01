@@ -438,6 +438,30 @@ The bridge holds no privileges beyond the OS user that started it, and it opens 
 listeners are the short-lived `127.0.0.1` callback used during authorization and — if you explicitly enable it —
 the loopback control plane, which is bound to `127.0.0.1` and never reaches the network.
 
+### Device maintenance extension (opt-in)
+
+`device-maintenance` is an optional extension envelope for non-LLM device operations. It is **off by default**;
+bridge only advertises it when a local executor is enabled.
+
+```toml
+[maintenance]
+enabled = false
+max_concurrent = 1
+timeout_ms = 300000
+allow_apply_forget = false
+
+[maintenance.opc]
+package_dir = "~/.opc/current"
+node = "/usr/bin/node"
+```
+
+When enabled, `hello.extensions` lists `opc` methods. Methods are fixed (`capabilities.status`,
+`capabilities.install`, `capabilities.rollback`, `projects.scan`, `projects.forget`), executed with
+`node <package_dir>/dist/cli/...` and argument arrays — never through a shell. Read methods use
+`device:read`; write methods use `device:maintain`; `projects.forget apply` additionally requires
+`allow_apply_forget = true`. The OPC command contract lives in opc-capabilities
+(`docs/maintenance-contract.md`).
+
 ## Architecture
 
 ```
@@ -504,8 +528,8 @@ Protocol (JSON over one connection):
 
 | Direction         | Messages                                                                |
 | ----------------- | ----------------------------------------------------------------------- |
-| bridge → platform | `hello`, `agent_list`, `scan_progress`, `scan_result`, `task_log`, `task_status`, `task_step`, `task_message`, `task_artifact`, `task_snapshot`, `artifact_content`, `session_ack`, `message_ack`, `task_interaction_request`, `task_interaction_result`, `interaction_url`, `artifact_upload_ready`, `artifact_upload_chunk_ack`, `artifact_upload_result`, `artifact_download_ready`, `artifact_download_chunk`, `artifact_download_result`, `artifact_transfer_status`, `capacity_update`, `pong` |
-| platform → bridge | `run_task`, `send_message`, `task_interaction_response`, `get_interaction_url`, `get_artifact`, `artifact_upload_start`, `artifact_upload_chunk`, `artifact_upload_complete`, `artifact_download_start`, `artifact_download_chunk_ack`, `artifact_transfer_status`, `artifact_transfer_abort`, `cancel_task`, `close_session`, `cancel_turn`, `get_task`, `scan`, `ping` |
+| bridge → platform | `hello`, `agent_list`, `scan_progress`, `scan_result`, `task_log`, `task_status`, `task_step`, `task_message`, `task_artifact`, `task_snapshot`, `artifact_content`, `session_ack`, `message_ack`, `task_interaction_request`, `task_interaction_result`, `interaction_url`, `artifact_upload_ready`, `artifact_upload_chunk_ack`, `artifact_upload_result`, `artifact_download_ready`, `artifact_download_chunk`, `artifact_download_result`, `artifact_transfer_status`, `capacity_update`, `extension_result`, `pong` |
+| platform → bridge | `run_task`, `send_message`, `task_interaction_response`, `get_interaction_url`, `get_artifact`, `artifact_upload_start`, `artifact_upload_chunk`, `artifact_upload_complete`, `artifact_download_start`, `artifact_download_chunk_ack`, `artifact_transfer_status`, `artifact_transfer_abort`, `cancel_task`, `close_session`, `cancel_turn`, `get_task`, `scan`, `extension`, `ping` |
 
 ### Capability negotiation (`hello.capabilities`)
 
@@ -534,6 +558,7 @@ should degrade on this list rather than guessing from a CLI version:
 | `permission-mode` | `run_task.permissionMode` is understood (local `permission_policy` can still deny it) |
 | `artifact-inline` | `get_artifact` can inline artifact content (over 1 MB returns `too_large`; use chunked download) |
 | `approval-ledger` | Persistent approvals: an interactive "always allow" can be remembered (default mode, fingerprint match, expiry) and revoked with `agent-bridge approvals revoke` |
+| `device-maintenance` | Generic opt-in extension envelope (`extension` / `extension_result`), advertised only when a local maintenance executor is enabled. Concrete methods are listed in `hello.extensions`. |
 
 ### Step stream (`task_step`)
 

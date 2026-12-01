@@ -93,6 +93,20 @@ export interface BridgeConfig {
       }
     >;
   };
+  /**
+   * 设备维护扩展（默认关闭）。启用后才在 hello 中声明 device-maintenance 与 opc 扩展。
+   * 具体命令语义见 opc-capabilities 的 opc-maintenance-v1 契约。
+   */
+  maintenance?: {
+    enabled?: boolean;
+    maxConcurrent?: number;
+    timeoutMs?: number;
+    allowApplyForget?: boolean;
+    opc?: {
+      packageDir?: string;
+      node?: string;
+    };
+  };
   /** 本地回环控制面（默认关闭；见 resolveControlPlane） */
   controlPlane?: {
     enabled?: boolean;
@@ -501,6 +515,20 @@ function serializeConfig(cfg: BridgeConfig): string {
       ...(cfg.jwt.cacheMs !== undefined ? { cache_ms: cfg.jwt.cacheMs } : {}),
     };
   }
+  if (cfg.maintenance !== undefined) {
+    const maintenance: Record<string, unknown> = {};
+    if (cfg.maintenance.enabled !== undefined) maintenance['enabled'] = cfg.maintenance.enabled;
+    if (cfg.maintenance.maxConcurrent !== undefined) maintenance['max_concurrent'] = cfg.maintenance.maxConcurrent;
+    if (cfg.maintenance.timeoutMs !== undefined) maintenance['timeout_ms'] = cfg.maintenance.timeoutMs;
+    if (cfg.maintenance.allowApplyForget !== undefined) maintenance['allow_apply_forget'] = cfg.maintenance.allowApplyForget;
+    if (cfg.maintenance.opc !== undefined) {
+      maintenance['opc'] = {
+        ...(cfg.maintenance.opc.packageDir !== undefined ? { package_dir: cfg.maintenance.opc.packageDir } : {}),
+        ...(cfg.maintenance.opc.node !== undefined ? { node: cfg.maintenance.opc.node } : {}),
+      };
+    }
+    out['maintenance'] = maintenance;
+  }
   if (cfg.controlPlane !== undefined) {
     const controlPlane: Record<string, unknown> = {};
     if (cfg.controlPlane.enabled !== undefined) controlPlane['enabled'] = cfg.controlPlane.enabled;
@@ -751,6 +779,51 @@ export function loadConfig(): BridgeConfig | null {
     };
   }
 
+  const maintenanceValue = raw['maintenance'];
+  if (
+    maintenanceValue !== undefined &&
+    (typeof maintenanceValue !== 'object' || maintenanceValue === null || Array.isArray(maintenanceValue))
+  ) {
+    throw invalidConfig(file, 'maintenance 必须是 TOML 表');
+  }
+  let maintenance: BridgeConfig['maintenance'];
+  if (maintenanceValue !== undefined) {
+    const maintenanceRaw = maintenanceValue as Record<string, unknown>;
+    const opcValue = maintenanceRaw['opc'];
+    if (opcValue !== undefined && (typeof opcValue !== 'object' || opcValue === null || Array.isArray(opcValue))) {
+      throw invalidConfig(file, 'maintenance.opc 必须是 TOML 表');
+    }
+    const opcRaw = opcValue as Record<string, unknown> | undefined;
+    maintenance = {
+      enabled: optionalBoolean(maintenanceRaw['enabled'], 'maintenance.enabled', file),
+      maxConcurrent: optionalNumber(
+        maintenanceRaw['max_concurrent'] ?? maintenanceRaw['maxConcurrent'],
+        'maintenance.max_concurrent',
+        file,
+        1,
+      ),
+      timeoutMs: optionalNumber(
+        maintenanceRaw['timeout_ms'] ?? maintenanceRaw['timeoutMs'],
+        'maintenance.timeout_ms',
+        file,
+        5_000,
+      ),
+      allowApplyForget: optionalBoolean(
+        maintenanceRaw['allow_apply_forget'] ?? maintenanceRaw['allowApplyForget'],
+        'maintenance.allow_apply_forget',
+        file,
+      ),
+      ...(opcRaw
+        ? {
+            opc: {
+              packageDir: optionalString(opcRaw, 'package_dir', file) ?? optionalString(opcRaw, 'packageDir', file),
+              node: optionalString(opcRaw, 'node', file),
+            },
+          }
+        : {}),
+    };
+  }
+
   return {
     platformUrl,
     deviceId,
@@ -772,6 +845,7 @@ export function loadConfig(): BridgeConfig | null {
     ...(approvalLedgerEnabled !== undefined ? { approvalLedgerEnabled } : {}),
     ...(approvalTtlMs !== undefined ? { approvalTtlMs } : {}),
     ...(mcp !== undefined ? { mcp } : {}),
+    ...(maintenance !== undefined ? { maintenance } : {}),
     ...(jwt !== undefined ? { jwt } : {}),
     ...(controlPlane !== undefined ? { controlPlane } : {}),
     ...(gateway !== undefined ? { gateway } : {}),

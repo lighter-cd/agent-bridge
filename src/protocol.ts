@@ -15,6 +15,15 @@ export const PROTOCOL_VERSION = 1;
  * 平台（可能是任意第三方系统）据此判断本机支持哪些**可选**能力，而不是靠 CLI 版本号猜。
  * 规则：新增能力 = 加一个字符串 + 保持 PROTOCOL_VERSION 不变；语义变更/必填字段才 +1。
  */
+/** 通用设备维护扩展信封；只有本地启用执行器时才在 hello 中声明。 */
+export const DEVICE_MAINTENANCE_CAPABILITY = 'device-maintenance';
+
+export interface ExtensionDescriptor {
+  id: string;
+  version: number;
+  methods: string[];
+}
+
 export const PROTOCOL_CAPABILITIES = [
   'diff',
   'service-token',
@@ -111,6 +120,11 @@ export type ClientMessage =
       hostname: string;
       /** 本机支持的可选能力（见 PROTOCOL_CAPABILITIES）；平台据此降级，而不是猜版本 */
       capabilities?: string[];
+      /**
+       * 可插拔扩展声明（可选）。只有本地显式启用的扩展才出现在这里；
+       * 平台不得调用未列出的扩展/方法。旧平台忽略此字段。
+       */
+      extensions?: ExtensionDescriptor[];
       /** 本次会话生效的调度额度：平台据此做有水位线的派发，而不是靠 device_busy 试错 */
       capacity?: { maxTasks: number; maxQueued: number };
       /** 本次会话生效的执行侧策略（权限策略 / 交互开关与额度） */
@@ -455,6 +469,7 @@ export type ClientMessage =
       maxQueued: number;
     }
   | { type: 'pong'; at: number }
+  | ExtensionResultMessage
   | { type: 'scan_result'; requestId?: string; agents: AgentListItem[]; scannedAt: string };
 
 export type TaskStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'timeout';
@@ -615,6 +630,31 @@ export interface ScanCommand {
   requestId?: string;
 }
 
+export interface ExtensionCommand extends ServiceIdentity {
+  type: 'extension';
+  extension: string;
+  extensionVersion: number;
+  extensionMethod: string;
+  requestId: string;
+  params?: Record<string, unknown>;
+  timeoutMs?: number;
+}
+
+export interface ExtensionResultMessage {
+  type: 'extension_result';
+  extension: string;
+  extensionVersion: number;
+  extensionMethod: string;
+  requestId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: {
+    code: string;
+    message: string;
+    retryable?: boolean;
+  };
+}
+
 export interface PingCommand {
   type: 'ping';
   at?: number;
@@ -729,6 +769,7 @@ export type ServerMessage =
   | RunTaskCommand
   | CancelTaskCommand
   | ScanCommand
+  | ExtensionCommand
   | PingCommand
   | GetTaskCommand
   | CloseSessionCommand
@@ -809,6 +850,46 @@ export function assertServerMessage(raw: unknown): ServerMessage {
   }
   if (type === 'ping') {
     return { type: 'ping', at: typeof msg['at'] === 'number' ? msg['at'] : undefined };
+  }
+  if (type === 'extension') {
+    for (const key of ['extension', 'extensionMethod', 'requestId'] as const) {
+      if (typeof msg[key] !== 'string' || !(msg[key] as string).length) {
+        throw new ProtocolError(`extension 缺少 ${key}`);
+      }
+    }
+    if (
+      typeof msg['extensionVersion'] !== 'number' ||
+      !Number.isInteger(msg['extensionVersion']) ||
+      msg['extensionVersion'] < 1
+    ) {
+      throw new ProtocolError('extension.extensionVersion 非法');
+    }
+    const params = msg['params'];
+    if (params !== undefined && (typeof params !== 'object' || params === null || Array.isArray(params))) {
+      throw new ProtocolError('extension.params 必须是对象');
+    }
+    if (params && JSON.stringify(params).length > 64 * 1024) {
+      throw new ProtocolError('extension.params 超过 64 KiB');
+    }
+    const timeout =
+      typeof msg['timeoutMs'] === 'number' && Number.isFinite(msg['timeoutMs'])
+        ? Math.floor(msg['timeoutMs'])
+        : undefined;
+    if (timeout !== undefined && (timeout < 5_000 || timeout > 1_800_000)) {
+      throw new ProtocolError('extension.timeoutMs 超出范围');
+    }
+    return {
+      type: 'extension',
+      extension: String(msg['extension']),
+      extensionVersion: msg['extensionVersion'],
+      extensionMethod: String(msg['extensionMethod']),
+      requestId: String(msg['requestId']),
+      params: params as Record<string, unknown> | undefined,
+      timeoutMs: timeout,
+      requestedBy: strField(msg, 'requestedBy', MAX_META_LEN),
+      purpose: strField(msg, 'purpose', MAX_PURPOSE_LEN),
+      serviceToken: strField(msg, 'serviceToken', MAX_TOKEN_LEN),
+    };
   }
   if (type === 'get_interaction_url') {
     for (const key of ['taskId', 'requestId'] as const) {

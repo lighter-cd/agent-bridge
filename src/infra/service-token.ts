@@ -34,6 +34,8 @@ export const SERVICE_SCOPES = [
   'approval:persist',
   'task:respond',
   'device:read',
+  /** 设备维护：安装/回滚能力层、清除项目记录等写操作 */
+  'device:maintain',
 ] as const;
 export type ServiceScope = (typeof SERVICE_SCOPES)[number];
 

@@ -14,14 +14,21 @@ import type { PermissionPolicyName } from '../core/permission-policy.js';
 import type { TaskRegistry } from './task-registry.js';
 import {
   assertServerMessage,
+  DEVICE_MAINTENANCE_CAPABILITY,
+  PROTOCOL_CAPABILITIES,
   ProtocolError,
   type CancelTurnCommand,
   type ClientMessage,
+  type ExtensionCommand,
+  type ExtensionResultMessage,
   type InteractionResponseCommand,
   type RunTaskCommand,
   type SendMessageCommand,
   type SnapshotPartialMessage,
 } from '../protocol.js';
+import type { OpcMaintenance } from '../adapters/opc-maintenance.js';
+import { scopeForOpcMethod } from '../adapters/opc-maintenance.js';
+import type { ServiceScope } from '../infra/service-token.js';
 import type { TaskHandle } from '../runner.js';
 import { createBridgeClient } from '../transport/bridge-client.js';
 import type { SessionLog } from './session-log.js';
@@ -39,6 +46,7 @@ import {
 import { dispatchConversationMessage, dispatchConversationRun, recoverConversationTurn } from './conversation.js';
 import type { ClaudeResident } from './claude-resident.js';
 import { authorizeService } from './service-gate.js';
+import { writeAudit } from '../infra/audit.js';
 import { DEFAULT_TENANT, type SessionStore } from '../core/session-store.js';
 import { DEFAULT_APPROVAL_TTL_MS } from '../core/permission-ledger.js';
 import { ArtifactTransferManager } from '../core/artifact-transfer.js';
@@ -83,6 +91,8 @@ export interface SessionOptions {
   store: SessionStore;
   /** 入站附件 CAS 根目录 */
   artifactRootDir: string;
+  /** OPC 维护执行器；缺省不声明 device-maintenance 扩展 */
+  maintenance?: OpcMaintenance;
   log: SessionLog;
 }
 
@@ -134,6 +144,89 @@ export interface BridgeSession {
     /** 取消指定 turn（cancel_turn 语义；带 operationId 幂等） */
     cancelTurn: (msg: CancelTurnCommand) => void;
   };
+}
+
+async function dispatchExtension(
+  msg: ExtensionCommand,
+  opts: SessionOptions,
+  emitter: Emitter,
+): Promise<void> {
+  const base = (): Omit<ExtensionResultMessage, 'ok'> => ({
+    type: 'extension_result',
+    extension: msg.extension,
+    extensionVersion: msg.extensionVersion,
+    extensionMethod: msg.extensionMethod,
+    requestId: msg.requestId,
+  });
+
+  const maintenance = opts.maintenance;
+  if (!maintenance) {
+    emitter.emit({
+      ...base(),
+      ok: false,
+      error: { code: 'extension_not_supported', message: '设备维护扩展未启用' },
+    });
+    return;
+  }
+  if (
+    msg.extension !== maintenance.descriptor.id ||
+    msg.extensionVersion !== maintenance.descriptor.version ||
+    !maintenance.descriptor.methods.includes(msg.extensionMethod)
+  ) {
+    emitter.emit({
+      ...base(),
+      ok: false,
+      error: { code: 'method_not_supported', message: `未启用的扩展方法：${msg.extensionMethod}` },
+    });
+    return;
+  }
+
+  const isForget = msg.extensionMethod === 'projects.forget';
+  const apply = msg.params?.['apply'] === true;
+  const scope = (isForget && !apply ? 'device:read' : scopeForOpcMethod(msg.extensionMethod)) as
+    | ServiceScope
+    | undefined;
+  if (!scope) {
+    emitter.emit({
+      ...base(),
+      ok: false,
+      error: { code: 'method_not_supported', message: `未启用的扩展方法：${msg.extensionMethod}` },
+    });
+    return;
+  }
+  const gate = authorizeService(
+    msg,
+    'extension',
+    `extension:${msg.requestId}`,
+    scope,
+    opts.requireServiceToken,
+  );
+  if (!gate.ok) {
+    emitter.emit({
+      ...base(),
+      ok: false,
+      error: { code: gate.code, message: gate.message },
+    });
+    return;
+  }
+
+  const outcome = await maintenance.handle(msg);
+  writeAudit({
+    at: new Date().toISOString(),
+    action: 'extension',
+    outcome: outcome.ok ? 'executed' : 'error',
+    taskId: `extension:${msg.requestId}`,
+    requestedBy: msg.requestedBy,
+    purpose: msg.purpose,
+    reason: outcome.error?.message,
+    kind: msg.extensionMethod,
+  });
+  emitter.emit({
+    ...base(),
+    ok: outcome.ok,
+    ...(outcome.result !== undefined ? { result: outcome.result } : {}),
+    ...(outcome.error ? { error: outcome.error } : {}),
+  });
 }
 
 export function createSession(opts: SessionOptions): BridgeSession {
@@ -215,6 +308,9 @@ export function createSession(opts: SessionOptions): BridgeSession {
   }
 
   const now = (): string => new Date().toISOString();
+  const capabilities = opts.maintenance
+    ? [...PROTOCOL_CAPABILITIES, DEVICE_MAINTENANCE_CAPABILITY]
+    : [...PROTOCOL_CAPABILITIES];
 
   const client = createBridgeClient({
     platformUrl: opts.platformUrl,
@@ -224,6 +320,8 @@ export function createSession(opts: SessionOptions): BridgeSession {
     onTokenRefreshed: opts.onTokenRefreshed,
     cliVersion: opts.cliVersion,
     hostname: opts.hostname,
+    capabilities,
+    ...(opts.maintenance ? { extensions: [opts.maintenance.descriptor] } : {}),
     capacity: { maxTasks: opts.maxConcurrent, maxQueued: opts.maxQueued },
     // 执行侧策略如实上报：平台据此决定能不能请求 full、要不要等交互
     execution: {
@@ -265,6 +363,20 @@ export function createSession(opts: SessionOptions): BridgeSession {
 
       const dispatchOpts = dispatchOptions(emitter);
 
+      if (msg.type === 'extension') {
+        void dispatchExtension(msg, opts, emitter).catch((error) => {
+          emitter?.emit({
+            type: 'extension_result',
+            extension: msg.extension,
+            extensionVersion: msg.extensionVersion,
+            extensionMethod: msg.extensionMethod,
+            requestId: msg.requestId,
+            ok: false,
+            error: { code: 'internal', message: (error as Error).message },
+          });
+        });
+        return;
+      }
       if (msg.type === 'ping') {
         emitter.emit({ type: 'pong', at: Date.now() });
         return;

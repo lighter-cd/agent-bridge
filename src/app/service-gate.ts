@@ -30,7 +30,8 @@ export function authorizeService(
     | 'get_task'
     | 'task_interaction_response'
     | 'get_interaction_url'
-    | 'get_artifact',
+    | 'get_artifact'
+    | 'extension',
   taskId: string,
   scope: ServiceScope,
   requireToken: boolean,

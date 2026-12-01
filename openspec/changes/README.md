@@ -31,4 +31,5 @@ bash .harness/skills/openspec-workflow/scripts/validate-change.sh <change-id>
 
 | change-id | 状态 | 说明 |
 | --- | --- | --- |
-| （暂无） | — | 首个提案建议：`add-cwd-allowlist`（接通 `allowed_cwd`）或 `fix-token-mode-device-id` |
+| `add-device-maintenance-extension` | 已实现，待归档 | 通用 `device-maintenance` 扩展信封与能力协商 |
+| `add-opc-maintenance-adapter` | 已实现，待归档 | OPC 非 LLM 维护执行器、权限与配置 |

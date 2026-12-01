@@ -46,6 +46,7 @@ import {
 import { SessionStore } from '../core/session-store.js';
 import { ensureDeviceIdentity } from '../infra/device-identity-store.js';
 import { withProfileLock } from '../infra/profile-lock.js';
+import { createOpcMaintenance } from '../adapters/opc-maintenance.js';
 
 export interface BridgeBootstrap {
   session: BridgeSession;
@@ -169,6 +170,32 @@ export async function startBridge(flags: Flags, log: SessionLog): Promise<Bridge
   if (recovered > 0) {
     log('info', `[agent-bridge] 已恢复 ${recovered} 个上次中断的会话（未自动重放副作用）`);
   }
+  const maintenance =
+    saved?.maintenance?.enabled === true
+      ? (() => {
+          const packageDir = saved.maintenance?.opc?.packageDir;
+          if (!packageDir) {
+            log('warn', '[agent-bridge] maintenance.enabled=true 但缺少 maintenance.opc.package_dir，未声明设备维护扩展');
+            return undefined;
+          }
+          const executor = createOpcMaintenance({
+            packageDir,
+            ...(saved.maintenance?.opc?.node ? { node: saved.maintenance.opc.node } : {}),
+            ...(saved.maintenance?.maxConcurrent !== undefined
+              ? { maxConcurrent: saved.maintenance.maxConcurrent }
+              : {}),
+            ...(saved.maintenance?.timeoutMs !== undefined
+              ? { timeoutMs: saved.maintenance.timeoutMs }
+              : {}),
+            allowApplyForget: saved.maintenance?.allowApplyForget === true,
+            log: (line) => log('info', line),
+          });
+          if (!executor) {
+            log('warn', '[agent-bridge] OPC 维护执行器入口不完整，未声明设备维护扩展');
+          }
+          return executor ?? undefined;
+        })()
+      : undefined;
   let session: BridgeSession;
   let refreshToken = saved?.refreshToken;
   const refresh = refreshToken
@@ -226,6 +253,7 @@ export async function startBridge(flags: Flags, log: SessionLog): Promise<Bridge
       registry: new TaskRegistry(),
       store,
       artifactRootDir: join(stateDir(), 'artifacts'),
+      ...(maintenance ? { maintenance } : {}),
       log,
     });
   } catch (error) {

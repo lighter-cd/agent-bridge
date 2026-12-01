@@ -284,6 +284,54 @@ describe('配置原子保存与凭证清除', () => {
     expect(loadConfig()).not.toHaveProperty('boundAt');
   });
 
+  it('读取并保存 maintenance 配置', async () => {
+    await writeFile(
+      file,
+      [
+        'platformUrl = "https://platform.example.test"',
+        `deviceId = "${DEVICE_ID}"`,
+        '[maintenance]',
+        'enabled = true',
+        'max_concurrent = 2',
+        'timeout_ms = 120000',
+        'allow_apply_forget = true',
+        '[maintenance.opc]',
+        'package_dir = "~/.opc/current"',
+        'node = "/usr/bin/node"',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const loaded = loadConfig();
+    expect(loaded?.maintenance).toMatchObject({
+      enabled: true,
+      maxConcurrent: 2,
+      timeoutMs: 120000,
+      allowApplyForget: true,
+      opc: { packageDir: '~/.opc/current', node: '/usr/bin/node' },
+    });
+
+    await saveConfig(
+      boundConfig({
+        maintenance: {
+          enabled: true,
+          maxConcurrent: 1,
+          allowApplyForget: false,
+          opc: { packageDir: '/opt/opc', node: '/usr/bin/node' },
+        },
+      }),
+    );
+    const body = await readFile(file, 'utf8');
+    expect(body).toContain('[maintenance]');
+    expect(body).toContain('package_dir = "/opt/opc"');
+    expect(loadConfig()?.maintenance).toMatchObject({
+      enabled: true,
+      maxConcurrent: 1,
+      allowApplyForget: false,
+      opc: { packageDir: '/opt/opc' },
+    });
+  });
+
   it('clearConfig 重复执行幂等，不存在时返回 false', async () => {
     await expect(clearConfig()).resolves.toBe(false);
     await saveConfig(boundConfig());

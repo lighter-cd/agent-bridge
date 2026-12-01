@@ -67,6 +67,37 @@ describe('assertServerMessage', () => {
     expect(() => assertServerMessage(null)).toThrow(ProtocolError);
   });
 
+  it('接受合法 extension，拒绝缺 requestId / 非法 params', () => {
+    const ok = assertServerMessage({
+      type: 'extension',
+      extension: 'opc',
+      extensionVersion: 1,
+      extensionMethod: 'projects.scan',
+      requestId: 'req_1',
+      params: { roots: ['/tmp'] },
+    });
+    expect(ok).toMatchObject({ type: 'extension', requestId: 'req_1' });
+
+    expect(() =>
+      assertServerMessage({
+        type: 'extension',
+        extension: 'opc',
+        extensionVersion: 1,
+        extensionMethod: 'projects.scan',
+      }),
+    ).toThrow(ProtocolError);
+    expect(() =>
+      assertServerMessage({
+        type: 'extension',
+        extension: 'opc',
+        extensionVersion: 1,
+        extensionMethod: 'projects.scan',
+        requestId: 'req_2',
+        params: [],
+      }),
+    ).toThrow(ProtocolError);
+  });
+
   it('拒绝 args 非字符串数组（防止平台塞 shell 片段）', () => {
     expect(() =>
       assertServerMessage({

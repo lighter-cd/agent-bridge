@@ -389,6 +389,28 @@ NODE_ENV = "production"
 bridge 不持有超出启动它的系统用户的任何权限，**不开放任何入站端口**：唯一会监听的只有授权期间短暂的
 `127.0.0.1` 回调，以及（在你**显式开启**之后）只绑 `127.0.0.1` 的本地控制面 —— 它不出网。
 
+### 设备维护扩展（默认关闭）
+
+`device-maintenance` 是给非 LLM 设备维护操作使用的可选扩展信封。默认关闭；只有本地启用执行器后，
+bridge 才会在 `hello.extensions` 中声明。
+
+```toml
+[maintenance]
+enabled = false
+max_concurrent = 1
+timeout_ms = 300000
+allow_apply_forget = false
+
+[maintenance.opc]
+package_dir = "~/.opc/current"
+node = "/usr/bin/node"
+```
+
+启用后只暴露固定方法（`capabilities.status` / `capabilities.install` / `capabilities.rollback` /
+`projects.scan` / `projects.forget`），通过 `node <package_dir>/dist/cli/...` + 参数数组执行，不经过 shell。
+读类方法使用 `device:read`，写类使用 `device:maintain`；`projects.forget apply` 还需要本地
+`allow_apply_forget = true`。OPC 命令契约见 opc-capabilities 的 `docs/maintenance-contract.md`。
+
 ## 架构
 
 ```
@@ -454,8 +476,8 @@ cli.ts → cli/（参数 · 渲染 · 帮助 · 分发）→ commands/（一个�
 
 | 方向          | 消息                                                                    |
 | ------------- | ----------------------------------------------------------------------- |
-| bridge → 平台 | `hello`、`agent_list`、`scan_progress`、`scan_result`、`task_log`、`task_status`、`task_step`、`task_message`、`task_artifact`、`task_snapshot`、`artifact_content`、`session_ack`、`message_ack`、`task_interaction_request`、`task_interaction_result`、`interaction_url`、`artifact_upload_ready`、`artifact_upload_chunk_ack`、`artifact_upload_result`、`artifact_download_ready`、`artifact_download_chunk`、`artifact_download_result`、`artifact_transfer_status`、`capacity_update`、`pong` |
-| 平台 → bridge | `run_task`、`send_message`、`task_interaction_response`、`get_interaction_url`、`get_artifact`、`artifact_upload_start`、`artifact_upload_chunk`、`artifact_upload_complete`、`artifact_download_start`、`artifact_download_chunk_ack`、`artifact_transfer_status`、`artifact_transfer_abort`、`cancel_task`、`close_session`、`cancel_turn`、`get_task`、`scan`、`ping` |
+| bridge → 平台 | `hello`、`agent_list`、`scan_progress`、`scan_result`、`task_log`、`task_status`、`task_step`、`task_message`、`task_artifact`、`task_snapshot`、`artifact_content`、`session_ack`、`message_ack`、`task_interaction_request`、`task_interaction_result`、`interaction_url`、`artifact_upload_ready`、`artifact_upload_chunk_ack`、`artifact_upload_result`、`artifact_download_ready`、`artifact_download_chunk`、`artifact_download_result`、`artifact_transfer_status`、`capacity_update`、`extension_result`、`pong` |
+| 平台 → bridge | `run_task`、`send_message`、`task_interaction_response`、`get_interaction_url`、`get_artifact`、`artifact_upload_start`、`artifact_upload_chunk`、`artifact_upload_complete`、`artifact_download_start`、`artifact_download_chunk_ack`、`artifact_transfer_status`、`artifact_transfer_abort`、`cancel_task`、`close_session`、`cancel_turn`、`get_task`、`scan`、`extension`、`ping` |
 
 ### 能力协商（hello.capabilities）
 
@@ -483,6 +505,7 @@ cli.ts → cli/（参数 · 渲染 · 帮助 · 分发）→ commands/（一个�
 | `permission-mode` | 支持 `run_task.permissionMode`（本机 `permission_policy` 仍可否决，不代表一定能给 full） |
 | `artifact-inline` | 支持 `get_artifact` 内联取回附件内容（超过 1 MB 回 `too_large`，改走分块下载） |
 | `approval-ledger` | 持久授权账本：交互里选「永久允许」可被记住（限 default 模式、指纹匹配、带过期），可用 `agent-bridge approvals revoke` 撤销 |
+| `device-maintenance` | 通用可选扩展信封（`extension` / `extension_result`）；只有本地启用维护执行器时才声明，具体方法见 `hello.extensions` |
 
 ### 步骤流（task_step）
 

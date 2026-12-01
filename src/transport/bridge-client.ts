@@ -13,6 +13,7 @@ import {
   PROTOCOL_VERSION,
   type ClientMessage,
   type ExecutionCapability,
+  type ExtensionDescriptor,
   type ServerMessage,
 } from '../protocol.js';
 
@@ -29,6 +30,10 @@ export interface BridgeClientOptions {
   capacity?: { maxTasks: number; maxQueued: number };
   /** 本次会话生效的执行侧策略（权限策略 / 交互开关与额度），随 hello 上报 */
   execution?: ExecutionCapability;
+  /** 覆盖默认能力清单（用于本地启用可选扩展，如 device-maintenance） */
+  capabilities?: string[];
+  /** 本次会话启用的可插拔扩展；缺省不声明 */
+  extensions?: ExtensionDescriptor[];
   onMessage: (msg: ServerMessage) => void;
   onOpen?: () => void;
   onClose?: (reason: string) => void;
@@ -104,7 +109,8 @@ export function createBridgeClient(opts: BridgeClientOptions): BridgeClient {
         platform: process.platform,
         hostname: opts.hostname,
         // 能力协商：让任意第三方平台自己判断能用哪些可选能力，而不是猜 CLI 版本号
-        capabilities: [...PROTOCOL_CAPABILITIES],
+        capabilities: [...(opts.capabilities ?? PROTOCOL_CAPABILITIES)],
+        ...(opts.extensions && opts.extensions.length > 0 ? { extensions: opts.extensions } : {}),
         // 容量水位（A2）：握手即知上限，不必等 device_busy 试错
         ...(opts.capacity ? { capacity: opts.capacity } : {}),
         // 执行侧策略：如实报告能否请求 full / 能否期待交互，避免平台按默认值瞎猜
