@@ -37,4 +37,4 @@
 ## 5. 归档
 
 - [x] 5.1 规格合并到 `openspec/specs/device-maintenance/spec.md`
-- [ ] 5.2 提案移入 `openspec/changes/archive/YYYY-MM-DD-add-device-maintenance-extension/`
+- [x] 5.2 提案移入 `openspec/changes/archive/YYYY-MM-DD-add-device-maintenance-extension/`

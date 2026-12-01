@@ -51,4 +51,4 @@
 ## 7. 归档
 
 - [x] 7.1 规格合并到 `openspec/specs/opc-maintenance/spec.md`
-- [ ] 7.2 提案移入 `openspec/changes/archive/YYYY-MM-DD-add-opc-maintenance-adapter/`
+- [x] 7.2 提案移入 `openspec/changes/archive/YYYY-MM-DD-add-opc-maintenance-adapter/`
