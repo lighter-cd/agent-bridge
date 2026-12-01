@@ -451,16 +451,21 @@ timeout_ms = 300000
 allow_apply_forget = false
 
 [maintenance.opc]
-package_dir = "~/.opc/current"
+maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"
+pack_dir = "~/.agent-bridge/packs/opc-capabilities"
 node = "/usr/bin/node"
+
+# Transitional fallback for the legacy opc-capabilities installer:
+# package_dir = "~/.opc/current"
 ```
 
 When enabled, `hello.extensions` lists `opc` methods. Methods are fixed (`capabilities.status`,
 `capabilities.install`, `capabilities.rollback`, `projects.scan`, `projects.forget`), executed with
-`node <package_dir>/dist/cli/...` and argument arrays — never through a shell. Read methods use
+`node <maintainer_dir>/dist/cli/opc-maintain.js` and argument arrays — never through a shell.
+`scan` proxies to the capability pack; `forget` runs inside the maintainer. Read methods use
 `device:read`; write methods use `device:maintain`; `projects.forget apply` additionally requires
-`allow_apply_forget = true`. The OPC command contract lives in opc-capabilities
-(`docs/maintenance-contract.md`).
+`allow_apply_forget = true`. The maintenance contract lives in `opc-maintenance`; the capability
+pack is built by `opc-capabilities`.
 
 ## Architecture
 

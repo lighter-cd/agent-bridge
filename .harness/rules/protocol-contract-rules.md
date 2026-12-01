@@ -65,7 +65,7 @@ version: 1.0.0
 - 通用信封只有 `extension` / `extension_result`；具体业务方法不得新增核心消息类型。
 - `hello.extensions` 是扩展能力的唯一声明：`{ id, version, methods }`；平台不得调用未列出的扩展/方法。
 - `device-maintenance` 只表示本机支持通用维护信封；只有本地启用执行器时才声明。
-- 扩展方法、参数、结果和业务错误码由对应能力仓库定义（如 opc-capabilities 的 `opc-maintenance-v1`），bridge 只做通用校验、权限和执行策略。
+- 扩展方法、参数、结果和业务错误码由对应能力仓库定义（如 opc-maintenance 的 `opc-maintenance-v1`），bridge 只做通用校验、权限和执行策略。
 - 扩展失败不得断开主连接；未知扩展/方法返回结构化错误。
 - 扩展新增可选方法保持扩展版本；删除/重命名方法或语义变更升扩展版本，不改变 `PROTOCOL_VERSION`。
 

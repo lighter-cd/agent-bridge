@@ -9,8 +9,8 @@ import {
 
 const homes: string[] = [];
 
-async function makePackage(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'opc-maintenance-test-'));
+async function makeMaintainer(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'opc-maintainer-test-'));
   homes.push(root);
   const cli = join(root, 'dist', 'cli');
   await mkdir(cli, { recursive: true });
@@ -20,7 +20,11 @@ const path = require('node:path');
 const [cmd, ...args] = process.argv.slice(2);
 const counter = path.join(__dirname, '..', '..', 'counter');
 if (cmd === 'status') {
-  console.log(JSON.stringify({ ok: true, scope: 'project' }));
+  console.log(JSON.stringify({
+    ok: true,
+    command: 'status',
+    result: { ok: true, scope: args.includes('--scope') ? args[args.indexOf('--scope') + 1] : 'auto' },
+  }));
 } else if (cmd === 'install') {
   fs.appendFileSync(counter, 'x');
   console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'start', ref: 'dev', release: '0.1.0', scope: 'project' }));
@@ -31,21 +35,54 @@ if (cmd === 'status') {
   console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'start', ref: 'dev', release: '0.1.0', scope: 'project' }));
   console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'done', ok: true }));
 } else if (cmd === 'scan') {
-  console.log(JSON.stringify({ kind: 'scan', version: 1, projects: [] }));
+  console.log(JSON.stringify({
+    ok: true,
+    command: 'scan',
+    result: { kind: 'scan', version: 1, projects: [], pack: args.includes('--pack') },
+  }));
 } else if (cmd === 'forget') {
-  console.log(JSON.stringify({ kind: 'forget', version: 1, apply: true, sources: [] }));
+  console.log(JSON.stringify({
+    ok: true,
+    command: 'forget',
+    result: {
+      kind: 'forget',
+      version: 1,
+      apply: args.includes('--apply'),
+      allow: process.env.OPC_ALLOW_APPLY_FORGET === '1',
+      sources: [],
+    },
+  }));
+} else if (cmd === '--version' || cmd === 'version') {
+  console.log(JSON.stringify({ ok: true, command: 'version', result: { version: '0.1.0' } }));
 } else {
   process.exit(2);
 }
 `;
-  await writeFile(join(cli, 'opc-cap.js'), script);
+  await writeFile(join(cli, 'opc-maintain.js'), script);
+  return root;
+}
+
+async function makeLegacyPackage(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'opc-legacy-test-'));
+  homes.push(root);
+  const cli = join(root, 'dist', 'cli');
+  await mkdir(cli, { recursive: true });
+  await writeFile(
+    join(cli, 'opc-cap.js'),
+    `const [cmd] = process.argv.slice(2);
+if (cmd === 'status') console.log(JSON.stringify({ ok: true, scope: 'project' }));
+else if (cmd === 'install' || cmd === 'rollback') {
+  console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'start', ref: 'dev', release: '0.1.0', scope: 'project' }));
+  console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'done', ok: true }));
+} else process.exit(2);`,
+  );
   await writeFile(
     join(cli, 'project-scan.js'),
-    `const [cmd] = process.argv.slice(2); console.log(JSON.stringify({ kind: 'scan', version: 1, projects: [] }));`,
+    `console.log(JSON.stringify({ kind: 'scan', version: 1, projects: [] }));`,
   );
   await writeFile(
     join(cli, 'project-forget.js'),
-    `const [cmd] = process.argv.slice(2); console.log(JSON.stringify({ kind: 'forget', version: 1, apply: process.argv.includes('--apply'), sources: [] }));`,
+    `console.log(JSON.stringify({ kind: 'forget', version: 1, apply: process.argv.includes('--apply'), sources: [] }));`,
   );
   return root;
 }
@@ -55,10 +92,11 @@ afterEach(async () => {
 });
 
 describe('opc maintenance executor', () => {
-  it('declares only the opc extension and executes fixed entrypoints', async () => {
-    const packageDir = await makePackage();
+  it('declares only the opc extension and executes the maintainer entrypoint', async () => {
+    const maintainerDir = await makeMaintainer();
     const executor = createOpcMaintenance({
-      packageDir,
+      maintainerDir,
+      packDir: '/tmp/pack',
       node: process.execPath,
       allowApplyForget: false,
     });
@@ -88,7 +126,7 @@ describe('opc maintenance executor', () => {
     });
     expect(install.ok).toBe(true);
     expect(install.result).toMatchObject({ ok: true, scope: 'project', targets: ['opencode'] });
-    expect(await readFile(join(packageDir, 'counter'), 'utf8')).toBe('x');
+    expect(await readFile(join(maintainerDir, 'counter'), 'utf8')).toBe('x');
 
     const duplicate = await executor!.handle({
       type: 'extension',
@@ -99,13 +137,43 @@ describe('opc maintenance executor', () => {
       params: { ref: 'dev', commit: 'a'.repeat(40), scope: 'project', project: '/tmp/project' },
     });
     expect(duplicate).toEqual(install);
-    expect(await readFile(join(packageDir, 'counter'), 'utf8')).toBe('x');
+    expect(await readFile(join(maintainerDir, 'counter'), 'utf8')).toBe('x');
+
+    const scan = await executor!.handle({
+      type: 'extension',
+      extension: 'opc',
+      extensionVersion: 1,
+      extensionMethod: 'projects.scan',
+      requestId: 'req_scan',
+      params: { roots: ['/tmp/project'] },
+    });
+    expect(scan.ok).toBe(true);
+    expect(scan.result).toMatchObject({ kind: 'scan', pack: true });
+  });
+
+  it('passes the local apply switch to the maintainer', async () => {
+    const maintainerDir = await makeMaintainer();
+    const executor = createOpcMaintenance({
+      maintainerDir,
+      allowApplyForget: true,
+      node: process.execPath,
+    });
+    const result = await executor!.handle({
+      type: 'extension',
+      extension: 'opc',
+      extensionVersion: 1,
+      extensionMethod: 'projects.forget',
+      requestId: 'req_forget_ok',
+      params: { paths: ['/tmp/project'], apply: true },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.result).toMatchObject({ apply: true, allow: true });
   });
 
   it('rejects unknown methods, invalid params, and apply without local permission', async () => {
-    const packageDir = await makePackage();
+    const maintainerDir = await makeMaintainer();
     const executor = createOpcMaintenance({
-      packageDir,
+      maintainerDir,
       node: process.execPath,
       allowApplyForget: false,
     });
@@ -140,10 +208,29 @@ describe('opc maintenance executor', () => {
     expect(denied).toMatchObject({ ok: false, error: { code: 'permission_denied' } });
   });
 
-  it('returns null when the package entries are missing', async () => {
+  it('falls back to the legacy opc-capabilities package', async () => {
+    const packageDir = await makeLegacyPackage();
+    const executor = createOpcMaintenance({
+      packageDir,
+      node: process.execPath,
+    });
+    expect(executor).not.toBeNull();
+    const status = await executor!.handle({
+      type: 'extension',
+      extension: 'opc',
+      extensionVersion: 1,
+      extensionMethod: 'capabilities.status',
+      requestId: 'req_legacy_status',
+      params: { scope: 'project' },
+    });
+    expect(status.ok).toBe(true);
+    expect(status.result).toMatchObject({ ok: true, scope: 'project' });
+  });
+
+  it('returns null when the maintainer entrypoint is missing', async () => {
     const root = await mkdtemp(join(tmpdir(), 'opc-maintenance-missing-'));
     homes.push(root);
-    const executor = createOpcMaintenance({ packageDir: root });
+    const executor = createOpcMaintenance({ maintainerDir: root });
     expect(executor).toBeNull();
   });
 });

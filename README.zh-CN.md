@@ -402,14 +402,19 @@ timeout_ms = 300000
 allow_apply_forget = false
 
 [maintenance.opc]
-package_dir = "~/.opc/current"
+maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"
+pack_dir = "~/.agent-bridge/packs/opc-capabilities"
 node = "/usr/bin/node"
+
+# 过渡期兼容旧 opc-capabilities 安装：
+# package_dir = "~/.opc/current"
 ```
 
 启用后只暴露固定方法（`capabilities.status` / `capabilities.install` / `capabilities.rollback` /
-`projects.scan` / `projects.forget`），通过 `node <package_dir>/dist/cli/...` + 参数数组执行，不经过 shell。
+`projects.scan` / `projects.forget`），通过 `node <maintainer_dir>/dist/cli/opc-maintain.js` + 参数数组执行，不经过 shell。
+`scan` 代理到能力包；`forget` 由维护工具自行执行。
 读类方法使用 `device:read`，写类使用 `device:maintain`；`projects.forget apply` 还需要本地
-`allow_apply_forget = true`。OPC 命令契约见 opc-capabilities 的 `docs/maintenance-contract.md`。
+`allow_apply_forget = true`。维护契约见 `opc-maintenance`，能力包由 `opc-capabilities` 构建。
 
 ## 架构
 

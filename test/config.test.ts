@@ -296,6 +296,8 @@ describe('配置原子保存与凭证清除', () => {
         'timeout_ms = 120000',
         'allow_apply_forget = true',
         '[maintenance.opc]',
+        'maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"',
+        'pack_dir = "~/.agent-bridge/packs/opc-capabilities"',
         'package_dir = "~/.opc/current"',
         'node = "/usr/bin/node"',
         '',
@@ -308,7 +310,12 @@ describe('配置原子保存与凭证清除', () => {
       maxConcurrent: 2,
       timeoutMs: 120000,
       allowApplyForget: true,
-      opc: { packageDir: '~/.opc/current', node: '/usr/bin/node' },
+      opc: {
+        maintainerDir: '~/.agent-bridge/vendor/opc-maintenance',
+        packDir: '~/.agent-bridge/packs/opc-capabilities',
+        packageDir: '~/.opc/current',
+        node: '/usr/bin/node',
+      },
     });
 
     await saveConfig(
@@ -317,18 +324,29 @@ describe('配置原子保存与凭证清除', () => {
           enabled: true,
           maxConcurrent: 1,
           allowApplyForget: false,
-          opc: { packageDir: '/opt/opc', node: '/usr/bin/node' },
+          opc: {
+            maintainerDir: '/opt/opc-maintenance',
+            packDir: '/opt/opc-capabilities',
+            packageDir: '/opt/opc',
+            node: '/usr/bin/node',
+          },
         },
       }),
     );
     const body = await readFile(file, 'utf8');
     expect(body).toContain('[maintenance]');
+    expect(body).toContain('maintainer_dir = "/opt/opc-maintenance"');
+    expect(body).toContain('pack_dir = "/opt/opc-capabilities"');
     expect(body).toContain('package_dir = "/opt/opc"');
     expect(loadConfig()?.maintenance).toMatchObject({
       enabled: true,
       maxConcurrent: 1,
       allowApplyForget: false,
-      opc: { packageDir: '/opt/opc' },
+      opc: {
+        maintainerDir: '/opt/opc-maintenance',
+        packDir: '/opt/opc-capabilities',
+        packageDir: '/opt/opc',
+      },
     });
   });
 

@@ -103,6 +103,11 @@ export interface BridgeConfig {
     timeoutMs?: number;
     allowApplyForget?: boolean;
     opc?: {
+      /** 新维护执行器目录（dist/cli/opc-maintain.js）。 */
+      maintainerDir?: string;
+      /** 能力包目录，透传为 opc-maintain --pack。 */
+      packDir?: string;
+      /** 过渡期：旧 opc-capabilities 安装目录（dist/cli/opc-cap.js）。 */
       packageDir?: string;
       node?: string;
     };
@@ -523,7 +528,15 @@ function serializeConfig(cfg: BridgeConfig): string {
     if (cfg.maintenance.allowApplyForget !== undefined) maintenance['allow_apply_forget'] = cfg.maintenance.allowApplyForget;
     if (cfg.maintenance.opc !== undefined) {
       maintenance['opc'] = {
-        ...(cfg.maintenance.opc.packageDir !== undefined ? { package_dir: cfg.maintenance.opc.packageDir } : {}),
+        ...(cfg.maintenance.opc.maintainerDir !== undefined
+          ? { maintainer_dir: cfg.maintenance.opc.maintainerDir }
+          : {}),
+        ...(cfg.maintenance.opc.packDir !== undefined
+          ? { pack_dir: cfg.maintenance.opc.packDir }
+          : {}),
+        ...(cfg.maintenance.opc.packageDir !== undefined
+          ? { package_dir: cfg.maintenance.opc.packageDir }
+          : {}),
         ...(cfg.maintenance.opc.node !== undefined ? { node: cfg.maintenance.opc.node } : {}),
       };
     }
@@ -816,7 +829,15 @@ export function loadConfig(): BridgeConfig | null {
       ...(opcRaw
         ? {
             opc: {
-              packageDir: optionalString(opcRaw, 'package_dir', file) ?? optionalString(opcRaw, 'packageDir', file),
+              maintainerDir:
+                optionalString(opcRaw, 'maintainer_dir', file) ??
+                optionalString(opcRaw, 'maintainerDir', file),
+              packDir:
+                optionalString(opcRaw, 'pack_dir', file) ??
+                optionalString(opcRaw, 'packDir', file),
+              packageDir:
+                optionalString(opcRaw, 'package_dir', file) ??
+                optionalString(opcRaw, 'packageDir', file),
               node: optionalString(opcRaw, 'node', file),
             },
           }

@@ -173,13 +173,21 @@ export async function startBridge(flags: Flags, log: SessionLog): Promise<Bridge
   const maintenance =
     saved?.maintenance?.enabled === true
       ? (() => {
+          const maintainerDir = saved.maintenance?.opc?.maintainerDir;
           const packageDir = saved.maintenance?.opc?.packageDir;
-          if (!packageDir) {
-            log('warn', '[agent-bridge] maintenance.enabled=true 但缺少 maintenance.opc.package_dir，未声明设备维护扩展');
+          if (!maintainerDir && !packageDir) {
+            log(
+              'warn',
+              '[agent-bridge] maintenance.enabled=true 但缺少 maintenance.opc.maintainer_dir（或旧 package_dir），未声明设备维护扩展',
+            );
             return undefined;
           }
           const executor = createOpcMaintenance({
-            packageDir,
+            ...(maintainerDir ? { maintainerDir } : {}),
+            ...(packageDir ? { packageDir } : {}),
+            ...(saved.maintenance?.opc?.packDir
+              ? { packDir: saved.maintenance.opc.packDir }
+              : {}),
             ...(saved.maintenance?.opc?.node ? { node: saved.maintenance.opc.node } : {}),
             ...(saved.maintenance?.maxConcurrent !== undefined
               ? { maxConcurrent: saved.maintenance.maxConcurrent }

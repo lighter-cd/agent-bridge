@@ -36,7 +36,12 @@ const METHOD_SCOPES: Record<OpcMaintenanceMethod, string> = {
 };
 
 export interface OpcMaintenanceOptions {
-  packageDir: string;
+  /** 新维护执行器目录，入口 dist/cli/opc-maintain.js。 */
+  maintainerDir?: string;
+  /** 过渡期：旧 opc-capabilities 安装目录（dist/cli/opc-cap.js）。 */
+  packageDir?: string;
+  /** 能力包目录，透传给 opc-maintain --pack。 */
+  packDir?: string;
   node?: string;
   maxConcurrent?: number;
   timeoutMs?: number;
@@ -201,19 +206,42 @@ function deployOutcome(stdout: string, stderr: string, code: number): ExtensionO
 }
 
 export function createOpcMaintenance(options: OpcMaintenanceOptions): OpcMaintenance | null {
-  const packageDir = resolve(expandHome(options.packageDir));
   const node = options.node ? expandHome(options.node) : process.execPath;
-  const entries = {
-    opcCap: join(packageDir, 'dist', 'cli', 'opc-cap.js'),
-    projectScan: join(packageDir, 'dist', 'cli', 'project-scan.js'),
-    projectForget: join(packageDir, 'dist', 'cli', 'project-forget.js'),
-  };
-  const missing = Object.entries(entries).filter(([, path]) => !existsSync(path));
-  if (missing.length > 0) {
-    options.log?.(`[opc-maintenance] 未启用：缺少入口 ${missing.map(([name]) => name).join(', ')}`);
+  const maintainerDir = options.maintainerDir
+    ? resolve(expandHome(options.maintainerDir))
+    : undefined;
+  const packageDir = options.packageDir ? resolve(expandHome(options.packageDir)) : undefined;
+  const packDir = options.packDir ? resolve(expandHome(options.packDir)) : undefined;
+
+  const maintainerEntry = maintainerDir
+    ? join(maintainerDir, 'dist', 'cli', 'opc-maintain.js')
+    : undefined;
+  const legacyEntries = packageDir
+    ? {
+        opcCap: join(packageDir, 'dist', 'cli', 'opc-cap.js'),
+        projectScan: join(packageDir, 'dist', 'cli', 'project-scan.js'),
+        projectForget: join(packageDir, 'dist', 'cli', 'project-forget.js'),
+      }
+    : undefined;
+
+  let mode: 'maintainer' | 'legacy' | null = null;
+  if (maintainerEntry && existsSync(maintainerEntry)) mode = 'maintainer';
+  else if (legacyEntries && Object.values(legacyEntries).every((entry) => existsSync(entry))) {
+    mode = 'legacy';
+  } else {
+    const missing = [
+      ...(maintainerEntry ? [`maintainer:${maintainerEntry}`] : []),
+      ...(legacyEntries
+        ? Object.entries(legacyEntries).map(([name, entry]) => `${name}:${entry}`)
+        : []),
+    ];
+    options.log?.(
+      `[opc-maintenance] 未启用：缺少维护入口${missing.length > 0 ? ` ${missing.join(', ')}` : ''}`,
+    );
     return null;
   }
 
+  const cwd = mode === 'maintainer' ? (maintainerDir as string) : (packageDir as string);
   const timeoutMs = Math.max(5_000, Math.min(options.timeoutMs ?? 300_000, 1_800_000));
   const maxConcurrent = Math.max(1, Math.min(options.maxConcurrent ?? 1, 8));
   const allowApplyForget = options.allowApplyForget === true;
@@ -233,17 +261,21 @@ export function createOpcMaintenance(options: OpcMaintenanceOptions): OpcMainten
     }
   };
 
-  const run = (args: string[], timeout: number): Promise<RunResult> =>
+  const run = (
+    args: string[],
+    timeout: number,
+    extraEnv: Record<string, string> = {},
+  ): Promise<RunResult> =>
     new Promise((resolve) => {
       execFile(
         node,
         args,
         {
-          cwd: packageDir,
+          cwd,
           timeout,
-          maxBuffer: 2 * 1024 * 1024,
+          maxBuffer: 4 * 1024 * 1024,
           windowsHide: true,
-          env: process.env,
+          env: { ...process.env, ...extraEnv },
         },
         (error, stdout, stderr) => {
           const timedOut = Boolean(
@@ -263,6 +295,34 @@ export function createOpcMaintenance(options: OpcMaintenanceOptions): OpcMainten
         },
       );
     });
+
+  const parseEnvelope = (stdout: string): ExtensionOutcome => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stdout) as unknown;
+    } catch {
+      return resultError('internal', '维护工具未返回有效 JSON');
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      if (record['ok'] === false) {
+        const error = record['error'];
+        const detail =
+          error && typeof error === 'object' && !Array.isArray(error)
+            ? (error as Record<string, unknown>)
+            : {};
+        return resultError(
+          typeof detail['code'] === 'string' ? detail['code'] : 'internal',
+          typeof detail['message'] === 'string' ? detail['message'] : '维护命令失败',
+          detail['retryable'] === true,
+        );
+      }
+      if (record['ok'] === true && Object.hasOwn(record, 'result')) {
+        return { ok: true, result: record['result'] };
+      }
+    }
+    return { ok: true, result: parsed };
+  };
 
   const execute = async (command: ExtensionCommand): Promise<ExtensionOutcome> => {
     if (command.extension !== OPC_EXTENSION_ID || command.extensionVersion !== OPC_EXTENSION_VERSION) {
@@ -286,93 +346,193 @@ export function createOpcMaintenance(options: OpcMaintenanceOptions): OpcMainten
               ? ['roots', 'maxProjects', 'timeoutMs']
               : ['paths', 'sources', 'apply', 'backupDir']);
 
+      const packArgs = packDir ? ['--pack', packDir] : [];
       let args: string[];
-      if (method === 'capabilities.status') {
-        const scope = parseScope(params);
-        const project = optionalString(params, 'project');
-        if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
-        args = [
-          entries.opcCap,
-          'status',
-          '--json',
-          '--scope',
-          scope,
-          ...(project ? ['--project', project] : []),
-        ];
-      } else if (method === 'capabilities.install') {
-        const ref = requireString(params, 'ref');
-        if (ref === 'latest') throw new Error('ref 不允许 latest');
-        const commit = requireString(params, 'commit');
-        if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('commit 必须是 40 位小写十六进制');
-        const scope = parseScope(params, 'auto');
-        const project = optionalString(params, 'project');
-        if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
-        const targets = optionalString(params, 'targets') ?? 'auto';
-        args = [
-          entries.opcCap,
-          'install',
-          '--ref',
-          ref,
-          '--commit',
-          commit,
-          '--scope',
-          scope,
-          '--repo',
-          packageDir,
-          '--targets',
-          targets,
-          '--jsonl',
-          ...(project ? ['--project', project] : []),
-          ...(optionalBool(params, 'force') ? ['--force'] : []),
-        ];
-      } else if (method === 'capabilities.rollback') {
-        const scope = parseScope(params);
-        const project = optionalString(params, 'project');
-        if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
-        const to = optionalString(params, 'to');
-        args = [
-          entries.opcCap,
-          'rollback',
-          ...(to ? ['--to', to] : []),
-          '--scope',
-          scope,
-          ...(project ? ['--project', project] : []),
-          '--jsonl',
-        ];
-      } else if (method === 'projects.scan') {
-        const roots = stringArray(params, 'roots').map((root) => absolutePath(root, 'roots'));
-        const maxProjects = optionalNumber(params, 'maxProjects', 1, 5_000);
-        const scanTimeout = optionalNumber(params, 'timeoutMs', 500, 120_000);
-        args = [
-          entries.projectScan,
-          '--format',
-          'json',
-          ...roots.flatMap((root) => ['--roots', root]),
-          ...(maxProjects !== undefined ? ['--max-projects', String(maxProjects)] : []),
-          ...(scanTimeout !== undefined ? ['--timeout-ms', String(scanTimeout)] : []),
-        ];
-      } else {
-        const paths = stringArray(params, 'paths', true).map((path) => absolutePath(path, 'paths'));
-        const sources = stringArray(params, 'sources');
-        const apply = optionalBool(params, 'apply') === true;
-        if (apply && !allowApplyForget) {
-          return resultError('permission_denied', 'projects.forget apply 未在本地启用');
+      let env: Record<string, string> = {};
+
+      if (mode === 'maintainer') {
+        const entry = maintainerEntry as string;
+        if (method === 'capabilities.status') {
+          const scope = parseScope(params);
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          args = [
+            entry,
+            'status',
+            '--json',
+            '--scope',
+            scope,
+            ...(project ? ['--project', project] : []),
+          ];
+        } else if (method === 'capabilities.install') {
+          const ref = requireString(params, 'ref');
+          if (ref === 'latest') throw new Error('ref 不允许 latest');
+          const commit = requireString(params, 'commit');
+          if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('commit 必须是 40 位小写十六进制');
+          const scope = parseScope(params, 'auto');
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          const targets = optionalString(params, 'targets') ?? 'auto';
+          args = [
+            entry,
+            'install',
+            ...packArgs,
+            '--ref',
+            ref,
+            '--commit',
+            commit,
+            '--scope',
+            scope,
+            '--targets',
+            targets,
+            '--jsonl',
+            ...(project ? ['--project', project] : []),
+            ...(optionalBool(params, 'force') ? ['--force'] : []),
+          ];
+        } else if (method === 'capabilities.rollback') {
+          const scope = parseScope(params);
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          const to = optionalString(params, 'to');
+          args = [
+            entry,
+            'rollback',
+            ...(to ? ['--to', to] : []),
+            '--scope',
+            scope,
+            ...(project ? ['--project', project] : []),
+            '--jsonl',
+          ];
+        } else if (method === 'projects.scan') {
+          const roots = stringArray(params, 'roots').map((root) => absolutePath(root, 'roots'));
+          const maxProjects = optionalNumber(params, 'maxProjects', 1, 5_000);
+          const scanTimeout = optionalNumber(params, 'timeoutMs', 500, 120_000);
+          args = [
+            entry,
+            'scan',
+            ...packArgs,
+            '--json',
+            ...roots.flatMap((root) => ['--roots', root]),
+            ...(maxProjects !== undefined ? ['--max-projects', String(maxProjects)] : []),
+            ...(scanTimeout !== undefined ? ['--timeout-ms', String(scanTimeout)] : []),
+          ];
+        } else {
+          const paths = stringArray(params, 'paths', true).map((path) => absolutePath(path, 'paths'));
+          const sources = stringArray(params, 'sources');
+          const apply = optionalBool(params, 'apply') === true;
+          if (apply && !allowApplyForget) {
+            return resultError('permission_denied', 'projects.forget apply 未在本地启用');
+          }
+          const backupDir = optionalString(params, 'backupDir');
+          args = [
+            entry,
+            'forget',
+            ...paths.flatMap((path) => ['--path', path]),
+            ...(sources.length > 0 ? ['--source', sources.join(',')] : ['--source', 'all']),
+            ...(apply ? ['--apply'] : []),
+            ...(backupDir ? ['--backup-dir', backupDir] : []),
+            '--json',
+          ];
+          env = { OPC_ALLOW_APPLY_FORGET: apply && allowApplyForget ? '1' : '0' };
         }
-        const backupDir = optionalString(params, 'backupDir');
-        args = [
-          entries.projectForget,
-          ...paths.flatMap((path) => ['--path', path]),
-          ...(sources.length > 0 ? ['--source', sources.join(',')] : ['--source', 'all']),
-          ...(apply ? ['--apply'] : []),
-          ...(backupDir ? ['--backup-dir', backupDir] : []),
-          '--json',
-        ];
+      } else {
+        const entries = legacyEntries as NonNullable<typeof legacyEntries>;
+        if (method === 'capabilities.status') {
+          const scope = parseScope(params);
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          args = [
+            entries.opcCap,
+            'status',
+            '--json',
+            '--scope',
+            scope,
+            ...(project ? ['--project', project] : []),
+          ];
+        } else if (method === 'capabilities.install') {
+          const ref = requireString(params, 'ref');
+          if (ref === 'latest') throw new Error('ref 不允许 latest');
+          const commit = requireString(params, 'commit');
+          if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('commit 必须是 40 位小写十六进制');
+          const scope = parseScope(params, 'auto');
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          const targets = optionalString(params, 'targets') ?? 'auto';
+          args = [
+            entries.opcCap,
+            'install',
+            '--ref',
+            ref,
+            '--commit',
+            commit,
+            '--scope',
+            scope,
+            '--repo',
+            packageDir as string,
+            '--targets',
+            targets,
+            '--jsonl',
+            ...(project ? ['--project', project] : []),
+            ...(optionalBool(params, 'force') ? ['--force'] : []),
+          ];
+        } else if (method === 'capabilities.rollback') {
+          const scope = parseScope(params);
+          const project = optionalString(params, 'project');
+          if (project && !isAbsolute(project)) throw new Error('project 必须是绝对路径');
+          const to = optionalString(params, 'to');
+          args = [
+            entries.opcCap,
+            'rollback',
+            ...(to ? ['--to', to] : []),
+            '--scope',
+            scope,
+            ...(project ? ['--project', project] : []),
+            '--jsonl',
+          ];
+        } else if (method === 'projects.scan') {
+          const roots = stringArray(params, 'roots').map((root) => absolutePath(root, 'roots'));
+          const maxProjects = optionalNumber(params, 'maxProjects', 1, 5_000);
+          const scanTimeout = optionalNumber(params, 'timeoutMs', 500, 120_000);
+          args = [
+            entries.projectScan,
+            '--format',
+            'json',
+            ...roots.flatMap((root) => ['--roots', root]),
+            ...(maxProjects !== undefined ? ['--max-projects', String(maxProjects)] : []),
+            ...(scanTimeout !== undefined ? ['--timeout-ms', String(scanTimeout)] : []),
+          ];
+        } else {
+          const paths = stringArray(params, 'paths', true).map((path) => absolutePath(path, 'paths'));
+          const sources = stringArray(params, 'sources');
+          const apply = optionalBool(params, 'apply') === true;
+          if (apply && !allowApplyForget) {
+            return resultError('permission_denied', 'projects.forget apply 未在本地启用');
+          }
+          const backupDir = optionalString(params, 'backupDir');
+          args = [
+            entries.projectForget,
+            ...paths.flatMap((path) => ['--path', path]),
+            ...(sources.length > 0 ? ['--source', sources.join(',')] : ['--source', 'all']),
+            ...(apply ? ['--apply'] : []),
+            ...(backupDir ? ['--backup-dir', backupDir] : []),
+            '--json',
+          ];
+        }
       }
 
-      const result = await run(args, timeout);
+      const result = await run(args, timeout, env);
       if (result.timedOut) return resultError('timeout', '维护命令超时');
       if (method === 'capabilities.install' || method === 'capabilities.rollback') {
         return deployOutcome(result.stdout, result.stderr, result.code);
+      }
+
+      if (mode === 'maintainer') {
+        const outcome = parseEnvelope(result.stdout);
+        if (!outcome.ok) return outcome;
+        if (result.code !== 0) {
+          return resultError('internal', result.stderr.trim() || `进程退出码 ${result.code}`);
+        }
+        return outcome;
       }
       if (result.code !== 0) {
         return resultError('internal', result.stderr.trim() || `进程退出码 ${result.code}`);
