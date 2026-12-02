@@ -15,6 +15,7 @@
 - [x] 2.4 `forget apply` 传递 `OPC_ALLOW_APPLY_FORGET`
 - [x] 2.5 保留 legacy `package_dir` 模式
 - [x] 2.6 错误码透传与未知方法拒绝
+- [x] 2.7 启动运行 `--version --json`，校验 contract v1 / pack v2
 
 ## 3. 测试与文档
 

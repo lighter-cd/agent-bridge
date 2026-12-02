@@ -25,3 +25,9 @@ bridge SHALL 只在本地配置显式启用且维护入口校验通过时，声�
 - **WHEN** `maintainer_dir` 下存在 `dist/cli/opc-maintain.js`
 - **THEN** bridge 使用维护工具执行五个固定方法
 - **AND** 不调用旧 `opc-cap.js`
+
+#### Scenario: 版本不兼容
+
+- **WHEN** `opc-maintain --version --json` 不支持 contract v1 或 pack schema v2
+- **THEN** bridge 不声明 `opc` 扩展
+- **AND** 启动日志记录警告

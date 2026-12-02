@@ -464,8 +464,9 @@ When enabled, `hello.extensions` lists `opc` methods. Methods are fixed (`capabi
 `node <maintainer_dir>/dist/cli/opc-maintain.js` and argument arrays — never through a shell.
 `scan` proxies to the capability pack; `forget` runs inside the maintainer. Read methods use
 `device:read`; write methods use `device:maintain`; `projects.forget apply` additionally requires
-`allow_apply_forget = true`. The maintenance contract lives in `opc-maintenance`; the capability
-pack is built by `opc-capabilities`.
+`allow_apply_forget = true`. At startup bridge runs `opc-maintain --version --json` and requires
+contract v1 / pack schema v2; incompatible or missing executables are not advertised. The
+maintenance contract lives in `opc-maintenance`; the capability pack is built by `opc-capabilities`.
 
 ## Architecture
 

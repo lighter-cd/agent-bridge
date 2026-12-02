@@ -46,7 +46,18 @@ bridge 仍先做一次 `allow_apply_forget` 检查，维护工具再做一次。
 { "ok": false, "error": { "code": "permission_denied", "message": "...", "retryable": false } }
 ```
 
-## 4. 兼容
+## 4. 版本握手
+
+启动时执行：
+
+```text
+opc-maintain --version --json
+```
+
+要求 `contractVersions` 包含 `1`，`packSchemaVersions` 包含 `2`；否则不声明扩展。
+legacy `package_dir` 模式不做握手。
+
+## 5. 兼容
 
 - 旧 `package_dir` 配置继续可用；
 - 新配置优先；

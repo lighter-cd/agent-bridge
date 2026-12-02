@@ -26,6 +26,10 @@ if (cmd === 'status') {
     result: { ok: true, scope: args.includes('--scope') ? args[args.indexOf('--scope') + 1] : 'auto' },
   }));
 } else if (cmd === 'install') {
+  if (process.env.FAKE_INSTALL_ERROR === '1') {
+    console.log(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'pack missing' } }));
+    process.exit(7);
+  }
   fs.appendFileSync(counter, 'x');
   console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'start', ref: 'dev', release: '0.1.0', scope: 'project' }));
   console.log('OPC_DEPLOY ' + JSON.stringify({ phase: 'release', ok: true, releaseDir: '/tmp/releases/dev' }));
@@ -53,7 +57,16 @@ if (cmd === 'status') {
     },
   }));
 } else if (cmd === '--version' || cmd === 'version') {
-  console.log(JSON.stringify({ ok: true, command: 'version', result: { version: '0.1.0' } }));
+  const incompatible = process.env.FAKE_INCOMPATIBLE === '1';
+  console.log(JSON.stringify({
+    ok: true,
+    command: 'version',
+    result: {
+      version: '0.1.0',
+      contractVersions: incompatible ? [2] : [1],
+      packSchemaVersions: [1, 2],
+    },
+  }));
 } else {
   process.exit(2);
 }
@@ -225,6 +238,40 @@ describe('opc maintenance executor', () => {
     });
     expect(status.ok).toBe(true);
     expect(status.result).toMatchObject({ ok: true, scope: 'project' });
+  });
+
+  it('maps a preflight install JSON error without OPC_DEPLOY events', async () => {
+    const maintainerDir = await makeMaintainer();
+    const executor = createOpcMaintenance({ maintainerDir, node: process.execPath });
+    const previous = process.env['FAKE_INSTALL_ERROR'];
+    process.env['FAKE_INSTALL_ERROR'] = '1';
+    try {
+      const result = await executor!.handle({
+        type: 'extension',
+        extension: 'opc',
+        extensionVersion: 1,
+        extensionMethod: 'capabilities.install',
+        requestId: 'req_install_error',
+        params: { ref: 'dev', commit: 'a'.repeat(40) },
+      });
+      expect(result).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    } finally {
+      if (previous === undefined) delete process.env['FAKE_INSTALL_ERROR'];
+      else process.env['FAKE_INSTALL_ERROR'] = previous;
+    }
+  });
+
+  it('returns null when the maintainer rejects the version handshake', async () => {
+    const maintainerDir = await makeMaintainer();
+    const previous = process.env['FAKE_INCOMPATIBLE'];
+    process.env['FAKE_INCOMPATIBLE'] = '1';
+    try {
+      const executor = createOpcMaintenance({ maintainerDir });
+      expect(executor).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env['FAKE_INCOMPATIBLE'];
+      else process.env['FAKE_INCOMPATIBLE'] = previous;
+    }
   });
 
   it('returns null when the maintainer entrypoint is missing', async () => {

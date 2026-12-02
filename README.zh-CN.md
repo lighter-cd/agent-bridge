@@ -414,7 +414,9 @@ node = "/usr/bin/node"
 `projects.scan` / `projects.forget`），通过 `node <maintainer_dir>/dist/cli/opc-maintain.js` + 参数数组执行，不经过 shell。
 `scan` 代理到能力包；`forget` 由维护工具自行执行。
 读类方法使用 `device:read`，写类使用 `device:maintain`；`projects.forget apply` 还需要本地
-`allow_apply_forget = true`。维护契约见 `opc-maintenance`，能力包由 `opc-capabilities` 构建。
+`allow_apply_forget = true`。启动时 bridge 会执行 `opc-maintain --version --json`，要求兼容
+contract v1 / pack schema v2；入口缺失或版本不兼容时不声明扩展。维护契约见 `opc-maintenance`，
+能力包由 `opc-capabilities` 构建。
 
 ## 架构
 

@@ -33,6 +33,12 @@ bridge SHALL 只在本地配置显式启用且维护入口校验通过时，声�
 - **THEN** bridge 使用维护工具执行五个固定方法
 - **AND** 不调用旧 `opc-cap.js`
 
+#### Scenario: 版本不兼容
+
+- **WHEN** `opc-maintain --version --json` 不支持 contract v1 或 pack schema v2
+- **THEN** bridge 不声明 `opc` 扩展
+- **AND** 启动日志记录警告
+
 ### Requirement: OPC 方法白名单
 
 bridge SHALL 只接受 `opc-maintenance-v1` 中声明的五个方法，并使用固定 Node 入口和参数数组执行；

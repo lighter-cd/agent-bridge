@@ -4,7 +4,7 @@
  * 业务契约在 opc-capabilities 的 docs/maintenance-contract.md；
  * 本文件只负责把 extension 方法映射到已安装的 opc-capabilities 包。
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -183,6 +183,25 @@ function deployOutcome(stdout: string, stderr: string, code: number): ExtensionO
   }
   const done = events.find((event) => event['phase'] === 'done' && event['ok'] === true);
   if (!done) {
+    // opc-maintain 在进入安装流程前失败时只输出 JSON 信封，没有 OPC_DEPLOY。
+    for (const line of stdout.trim().split(/\r?\n/).reverse()) {
+      if (!line || line.startsWith('OPC_DEPLOY ')) continue;
+      try {
+        const parsed = JSON.parse(line) as {
+          ok?: unknown;
+          error?: { code?: unknown; message?: unknown; retryable?: unknown };
+        };
+        if (parsed.ok === false && parsed.error) {
+          return resultError(
+            typeof parsed.error.code === 'string' ? parsed.error.code : 'internal',
+            typeof parsed.error.message === 'string' ? parsed.error.message : '维护命令失败',
+            parsed.error.retryable === true,
+          );
+        }
+      } catch {
+        /* 继续尝试下一行 */
+      }
+    }
     return resultError('internal', stderr.trim() || `进程退出码 ${code}`);
   }
   const start = events.find((event) => event['phase'] === 'start');
@@ -242,6 +261,43 @@ export function createOpcMaintenance(options: OpcMaintenanceOptions): OpcMainten
   }
 
   const cwd = mode === 'maintainer' ? (maintainerDir as string) : (packageDir as string);
+
+  if (mode === 'maintainer') {
+    try {
+      const stdout = execFileSync(
+        node,
+        [maintainerEntry as string, '--version', '--json'],
+        { cwd, timeout: 5_000, encoding: 'utf8', windowsHide: true },
+      );
+      const parsed = JSON.parse(stdout) as {
+        ok?: unknown;
+        result?: {
+          version?: unknown;
+          contractVersions?: unknown;
+          packSchemaVersions?: unknown;
+        };
+      };
+      const result = parsed.result;
+      const contracts = Array.isArray(result?.contractVersions)
+        ? result.contractVersions.filter((item): item is number => typeof item === 'number')
+        : [];
+      const schemas = Array.isArray(result?.packSchemaVersions)
+        ? result.packSchemaVersions.filter((item): item is number => typeof item === 'number')
+        : [];
+      if (parsed.ok !== true || !contracts.includes(1) || !schemas.includes(2)) {
+        throw new Error('维护工具版本或契约不兼容');
+      }
+      options.log?.(
+        `[opc-maintenance] 维护工具 ${String(result?.version ?? 'unknown')}（契约 v1 / pack v2）`,
+      );
+    } catch (error) {
+      options.log?.(
+        `[opc-maintenance] 未启用：版本握手失败（${(error as Error).message}）`,
+      );
+      return null;
+    }
+  }
+
   const timeoutMs = Math.max(5_000, Math.min(options.timeoutMs ?? 300_000, 1_800_000));
   const maxConcurrent = Math.max(1, Math.min(options.maxConcurrent ?? 1, 8));
   const allowApplyForget = options.allowApplyForget === true;
