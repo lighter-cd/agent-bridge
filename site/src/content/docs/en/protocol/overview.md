@@ -59,6 +59,7 @@ numbers.**
 | `permission-mode` | `run_task.permissionMode` is understood (the local `permission_policy` can still deny it) |
 | `artifact-inline` | `get_artifact` can inline content; beyond 1 MB it returns `too_large` and you switch to chunked download |
 | `approval-ledger` | An interactive `allow_always` can be remembered (default mode, fingerprint match, expiry) and revoked with `agent-bridge approvals revoke` |
+| `plugin-system` | Generic `plugin` / `plugin_result` envelope; only explicitly approved local npm plugins are advertised in `hello.plugins` |
 
 ## Credential sources
 

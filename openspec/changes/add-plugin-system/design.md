@@ -11,7 +11,7 @@
 | `openspec/specs/opc-maintenance/` | 核心规格包含 OPC 业务 |
 | README | 核心文档描述 OPC 方法 |
 
-`extension` / `extension_result` 本身是通用信封，可以保留；问题在于核心实现和配置仍然绑定 OPC。
+`plugin` / `plugin_result` 本身是通用信封，可以保留；问题在于核心实现和配置仍然绑定 OPC。
 
 ## 2. 设计原则
 
@@ -33,7 +33,7 @@
 {
   "type": "hello",
   "protocolVersion": 1,
-  "extensions": [
+  "plugins": [
     {
       "id": "opc",
       "version": 1,
@@ -67,10 +67,10 @@
 
 ```json
 {
-  "type": "extension",
-  "extension": "opc",
-  "extensionVersion": 1,
-  "extensionMethod": "projects.scan",
+  "type": "plugin",
+  "plugin": "opc",
+  "pluginVersion": 1,
+  "pluginMethod": "projects.scan",
   "requestId": "req_...",
   "params": {},
   "timeoutMs": 300000,
@@ -81,10 +81,10 @@
 
 ```json
 {
-  "type": "extension_result",
-  "extension": "opc",
-  "extensionVersion": 1,
-  "extensionMethod": "projects.scan",
+  "type": "plugin_result",
+  "plugin": "opc",
+  "pluginVersion": 1,
+  "pluginMethod": "projects.scan",
   "requestId": "req_...",
   "ok": true,
   "result": {}
@@ -93,8 +93,8 @@
 
 核心只做：
 
-- `extension` 必须匹配已加载插件；
-- `extensionMethod` 必须在该插件 `methods` 中；
+- `plugin` 必须匹配已加载插件；
+- `pluginMethod` 必须在该插件 `methods` 中；
 - 按 `scopes[method]` 做服务身份鉴权；
 - 限制 `requestId`、`params` 大小、`timeoutMs`；
 - 转发给插件；
@@ -149,7 +149,7 @@ core → plugin  { "type": "shutdown" }
 - 并发默认 1，可按插件配置；
 - 超时后核心返回 `plugin_timeout`，插件结果晚到则丢弃；
 - 崩溃后指数退避重启，连续失败标记不可用；
-- 插件未 ready 时不出现在 `hello.extensions`。
+- 插件未 ready 时不出现在 `hello.plugins`。
 
 ## 5. 配置
 
@@ -192,62 +192,65 @@ allow_apply_forget = false
 
 ## 8. OPC 插件迁移
 
-### 8.1 包位置
+OPC 插件位于 `opc-maintenance/packages/agent-bridge-plugin-opc/`：
 
-建议在 `opc-maintenance` 仓库增加：
+- `agentBridge` 清单与 stdio 入口；
+- OPC 方法、参数校验、结果解析、scope 与本地开关；
+- 调用 `opc-maintain` 固定入口，不拼 shell；
+- 自有契约、测试、README 和 npm tarball。
 
-```text
-packages/agent-bridge-plugin-opc/
-  package.json
-  src/plugin.ts
-  src/opc-methods.ts
-  test/
-```
-
-或独立仓库 `opc-agent-bridge-plugin`。首期推荐 monorepo 包，减少跨仓库联调。
-
-### 8.2 职责
-
-- 插件实现/封装 OPC 方法；
-- 插件调用 `opc-maintain` 固定入口，不拼 shell；
-- 插件拥有 `opc-maintenance-v1` 契约、参数校验、结果解析；
-- 插件处理 `allow_apply_forget`、`maintainer_dir`、`pack_dir` 等 options；
-- 核心只转发。
-
-### 8.3 核心删除项
+核心删除：
 
 - `src/adapters/opc-maintenance.ts`
-- `src/app/session.ts` 中的 `scopeForOpcMethod`
-- `src/app/bootstrap.ts` 中的 OPC 创建逻辑
-- `[maintenance]` / `[maintenance.opc]` 配置（保留一个兼容周期）
-- `openspec/specs/opc-maintenance/`（迁移为插件包文档）
-- README 中的 OPC 方法细节
+- `scopeForOpcMethod`
+- `[maintenance]` / `[maintenance.opc]`
+- OPC 专属规格、配置和 README 方法细节
 
-## 9. 迁移阶段
+## 9. 插件批准
 
-1. **核心插件宿主**：新增 `src/plugins/`、配置、描述符 scope、假插件测试；现有 OPC 适配器内部实现 `Plugin` 接口；
-2. **OPC 插件包**：把适配器和 OPC 配置迁入 npm 包，插件与内置实现并行验证；
-3. **切换默认**：`[plugins.opc]` 优先；旧 `[maintenance]` 作为兼容别名；
-4. **清理核心**：删除 OPC 适配器、scope 映射、配置和规格；
-5. **可选协议清理**：未来协议 v2 再把 `extension` 更名为 `plugin`，本提案不做。
+插件默认关闭；`enabled = true` 仍不足以加载。用户必须显式批准：
+
+```bash
+agent-bridge plugins list
+agent-bridge plugins approve opc --yes
+agent-bridge plugins revoke opc
+```
+
+批准显示：
+
+- 插件 id、包名、版本；
+- 入口绝对路径与入口 sha256；
+- “以当前用户权限运行”的风险警告；
+- 最小 bridge 版本。
+
+批准写入：
+
+```toml
+[plugins.opc]
+approved = true
+approved_version = "0.1.0"
+approved_entry_sha256 = "<64-hex>"
+```
+
+启动时核心重新计算入口 sha256；版本或入口变化则跳过并警告，要求重新批准。配置启用但未批准的插件不会加载。
 
 ## 10. 备选方案
 
 | 方案 | 结论 |
 | --- | --- |
 | 继续在核心追加 OPC/业务方法 | 拒绝，长期污染核心 |
-| 立即新增 `plugin` 消息并废弃 `extension` | 额外破坏；当前 `extension` 已是通用信封，先冻结 |
-| 进程内动态 import 插件 | 简单但插件崩溃会拖垮 bridge；不作为默认 |
+| 保留 `extension` 兼容层 | 新项目无需兼容，拒绝 |
+| 进程内动态 import 插件 | 崩溃会拖垮 bridge；不作为默认 |
 | 插件走 HTTP/WebSocket | 多一个监听面；stdio 足够 |
-| 插件市场/自动安装 | 超出最小核心；只做本地配置加载 |
+| 插件市场/自动安装 | 超出最小核心；只做本地配置 + 显式批准 |
 
-## 11. 待评审决策
+## 11. 决策
 
-| 编号 | 决策 | 建议 |
+| 编号 | 决策 | 结论 |
 | --- | --- | --- |
-| P1 | 是否保留 `extension` 作为插件协议 v1 | 保留，避免第二次协议破坏 |
+| P1 | 协议命名 | `plugin` / `plugin_result` / `hello.plugins` |
 | P2 | 插件运行时 | stdio 子进程 |
-| P3 | 插件包位置 | `opc-maintenance/packages/agent-bridge-plugin-opc` |
+| P3 | OPC 插件位置 | `opc-maintenance/packages/agent-bridge-plugin-opc` |
 | P4 | 权限声明 | 描述符 `scopes` + 插件细粒度检查 |
-| P5 | 旧 `[maintenance]` 兼容期 | 保留一个发布周期 |
+| P5 | 兼容期 | 无，直接切换 |
 | P6 | 非 Node 插件 | 本期不支持 |

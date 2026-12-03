@@ -93,25 +93,24 @@ export interface BridgeConfig {
       }
     >;
   };
-  /**
-   * 设备维护扩展（默认关闭）。启用后才在 hello 中声明 device-maintenance 与 opc 扩展。
-   * 具体命令语义见 opc-capabilities 的 opc-maintenance-v1 契约。
-   */
-  maintenance?: {
-    enabled?: boolean;
-    maxConcurrent?: number;
-    timeoutMs?: number;
-    allowApplyForget?: boolean;
-    opc?: {
-      /** 新维护执行器目录（dist/cli/opc-maintain.js）。 */
-      maintainerDir?: string;
-      /** 能力包目录，透传为 opc-maintain --pack。 */
-      packDir?: string;
-      /** 过渡期：旧 opc-capabilities 安装目录（dist/cli/opc-cap.js）。 */
-      packageDir?: string;
+  /** 本地启用的插件；核心不解释 options。 */
+  plugins?: Record<
+    string,
+    {
+      enabled?: boolean;
+      approved?: boolean;
+      approvedVersion?: string;
+      approvedEntrySha256?: string;
+      package?: string;
+      version?: string;
+      protocolVersion?: number;
+      pluginDir?: string;
       node?: string;
-    };
-  };
+      timeoutMs?: number;
+      maxConcurrent?: number;
+      options?: Record<string, unknown>;
+    }
+  >;
   /** 本地回环控制面（默认关闭；见 resolveControlPlane） */
   controlPlane?: {
     enabled?: boolean;
@@ -520,27 +519,33 @@ function serializeConfig(cfg: BridgeConfig): string {
       ...(cfg.jwt.cacheMs !== undefined ? { cache_ms: cfg.jwt.cacheMs } : {}),
     };
   }
-  if (cfg.maintenance !== undefined) {
-    const maintenance: Record<string, unknown> = {};
-    if (cfg.maintenance.enabled !== undefined) maintenance['enabled'] = cfg.maintenance.enabled;
-    if (cfg.maintenance.maxConcurrent !== undefined) maintenance['max_concurrent'] = cfg.maintenance.maxConcurrent;
-    if (cfg.maintenance.timeoutMs !== undefined) maintenance['timeout_ms'] = cfg.maintenance.timeoutMs;
-    if (cfg.maintenance.allowApplyForget !== undefined) maintenance['allow_apply_forget'] = cfg.maintenance.allowApplyForget;
-    if (cfg.maintenance.opc !== undefined) {
-      maintenance['opc'] = {
-        ...(cfg.maintenance.opc.maintainerDir !== undefined
-          ? { maintainer_dir: cfg.maintenance.opc.maintainerDir }
+  if (cfg.plugins !== undefined) {
+    const plugins: Record<string, unknown> = {};
+    for (const [id, plugin] of Object.entries(cfg.plugins)) {
+      plugins[id] = {
+        ...(plugin.enabled !== undefined ? { enabled: plugin.enabled } : {}),
+        ...(plugin.approved !== undefined ? { approved: plugin.approved } : {}),
+        ...(plugin.approvedVersion !== undefined
+          ? { approved_version: plugin.approvedVersion }
           : {}),
-        ...(cfg.maintenance.opc.packDir !== undefined
-          ? { pack_dir: cfg.maintenance.opc.packDir }
+        ...(plugin.approvedEntrySha256 !== undefined
+          ? { approved_entry_sha256: plugin.approvedEntrySha256 }
           : {}),
-        ...(cfg.maintenance.opc.packageDir !== undefined
-          ? { package_dir: cfg.maintenance.opc.packageDir }
+        ...(plugin.package !== undefined ? { package: plugin.package } : {}),
+        ...(plugin.version !== undefined ? { version: plugin.version } : {}),
+        ...(plugin.protocolVersion !== undefined
+          ? { protocol_version: plugin.protocolVersion }
           : {}),
-        ...(cfg.maintenance.opc.node !== undefined ? { node: cfg.maintenance.opc.node } : {}),
+        ...(plugin.pluginDir !== undefined ? { plugin_dir: plugin.pluginDir } : {}),
+        ...(plugin.node !== undefined ? { node: plugin.node } : {}),
+        ...(plugin.timeoutMs !== undefined ? { timeout_ms: plugin.timeoutMs } : {}),
+        ...(plugin.maxConcurrent !== undefined
+          ? { max_concurrent: plugin.maxConcurrent }
+          : {}),
+        ...(plugin.options !== undefined ? { options: plugin.options } : {}),
       };
     }
-    out['maintenance'] = maintenance;
+    out['plugins'] = plugins;
   }
   if (cfg.controlPlane !== undefined) {
     const controlPlane: Record<string, unknown> = {};
@@ -792,57 +797,68 @@ export function loadConfig(): BridgeConfig | null {
     };
   }
 
-  const maintenanceValue = raw['maintenance'];
+  const pluginsValue = raw['plugins'];
   if (
-    maintenanceValue !== undefined &&
-    (typeof maintenanceValue !== 'object' || maintenanceValue === null || Array.isArray(maintenanceValue))
+    pluginsValue !== undefined &&
+    (typeof pluginsValue !== 'object' || pluginsValue === null || Array.isArray(pluginsValue))
   ) {
-    throw invalidConfig(file, 'maintenance 必须是 TOML 表');
+    throw invalidConfig(file, 'plugins 必须是 TOML 表');
   }
-  let maintenance: BridgeConfig['maintenance'];
-  if (maintenanceValue !== undefined) {
-    const maintenanceRaw = maintenanceValue as Record<string, unknown>;
-    const opcValue = maintenanceRaw['opc'];
-    if (opcValue !== undefined && (typeof opcValue !== 'object' || opcValue === null || Array.isArray(opcValue))) {
-      throw invalidConfig(file, 'maintenance.opc 必须是 TOML 表');
+  let plugins: BridgeConfig['plugins'];
+  if (pluginsValue !== undefined) {
+    plugins = {};
+    for (const [id, value] of Object.entries(pluginsValue as Record<string, unknown>)) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw invalidConfig(file, `plugins.${id} 必须是 TOML 表`);
+      }
+      const pluginRaw = value as Record<string, unknown>;
+      const optionsValue = pluginRaw['options'];
+      if (
+        optionsValue !== undefined &&
+        (typeof optionsValue !== 'object' || optionsValue === null || Array.isArray(optionsValue))
+      ) {
+        throw invalidConfig(file, `plugins.${id}.options 必须是 TOML 表`);
+      }
+      plugins[id] = {
+        enabled: optionalBoolean(pluginRaw['enabled'], `plugins.${id}.enabled`, file),
+        approved: optionalBoolean(pluginRaw['approved'], `plugins.${id}.approved`, file),
+        approvedVersion:
+          optionalString(pluginRaw, 'approved_version', file) ??
+          optionalString(pluginRaw, 'approvedVersion', file),
+        approvedEntrySha256:
+          optionalString(pluginRaw, 'approved_entry_sha256', file) ??
+          optionalString(pluginRaw, 'approvedEntrySha256', file),
+        package:
+          optionalString(pluginRaw, 'package', file) ??
+          optionalString(pluginRaw, 'package_name', file),
+        version: optionalString(pluginRaw, 'version', file),
+        protocolVersion: optionalNumber(
+          pluginRaw['protocol_version'] ?? pluginRaw['protocolVersion'],
+          `plugins.${id}.protocol_version`,
+          file,
+          1,
+        ),
+        pluginDir:
+          optionalString(pluginRaw, 'plugin_dir', file) ??
+          optionalString(pluginRaw, 'pluginDir', file),
+        node: optionalString(pluginRaw, 'node', file),
+        timeoutMs: optionalNumber(
+          pluginRaw['timeout_ms'] ?? pluginRaw['timeoutMs'],
+          `plugins.${id}.timeout_ms`,
+          file,
+          5_000,
+        ),
+        maxConcurrent: optionalNumber(
+          pluginRaw['max_concurrent'] ?? pluginRaw['maxConcurrent'],
+          `plugins.${id}.max_concurrent`,
+          file,
+          1,
+        ),
+        ...(optionsValue !== undefined
+          ? { options: optionsValue as Record<string, unknown> }
+          : {}),
+      };
     }
-    const opcRaw = opcValue as Record<string, unknown> | undefined;
-    maintenance = {
-      enabled: optionalBoolean(maintenanceRaw['enabled'], 'maintenance.enabled', file),
-      maxConcurrent: optionalNumber(
-        maintenanceRaw['max_concurrent'] ?? maintenanceRaw['maxConcurrent'],
-        'maintenance.max_concurrent',
-        file,
-        1,
-      ),
-      timeoutMs: optionalNumber(
-        maintenanceRaw['timeout_ms'] ?? maintenanceRaw['timeoutMs'],
-        'maintenance.timeout_ms',
-        file,
-        5_000,
-      ),
-      allowApplyForget: optionalBoolean(
-        maintenanceRaw['allow_apply_forget'] ?? maintenanceRaw['allowApplyForget'],
-        'maintenance.allow_apply_forget',
-        file,
-      ),
-      ...(opcRaw
-        ? {
-            opc: {
-              maintainerDir:
-                optionalString(opcRaw, 'maintainer_dir', file) ??
-                optionalString(opcRaw, 'maintainerDir', file),
-              packDir:
-                optionalString(opcRaw, 'pack_dir', file) ??
-                optionalString(opcRaw, 'packDir', file),
-              packageDir:
-                optionalString(opcRaw, 'package_dir', file) ??
-                optionalString(opcRaw, 'packageDir', file),
-              node: optionalString(opcRaw, 'node', file),
-            },
-          }
-        : {}),
-    };
   }
 
   return {
@@ -866,7 +882,7 @@ export function loadConfig(): BridgeConfig | null {
     ...(approvalLedgerEnabled !== undefined ? { approvalLedgerEnabled } : {}),
     ...(approvalTtlMs !== undefined ? { approvalTtlMs } : {}),
     ...(mcp !== undefined ? { mcp } : {}),
-    ...(maintenance !== undefined ? { maintenance } : {}),
+    ...(plugins !== undefined ? { plugins } : {}),
     ...(jwt !== undefined ? { jwt } : {}),
     ...(controlPlane !== undefined ? { controlPlane } : {}),
     ...(gateway !== undefined ? { gateway } : {}),

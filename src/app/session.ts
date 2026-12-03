@@ -14,20 +14,18 @@ import type { PermissionPolicyName } from '../core/permission-policy.js';
 import type { TaskRegistry } from './task-registry.js';
 import {
   assertServerMessage,
-  DEVICE_MAINTENANCE_CAPABILITY,
   PROTOCOL_CAPABILITIES,
   ProtocolError,
   type CancelTurnCommand,
   type ClientMessage,
-  type ExtensionCommand,
-  type ExtensionResultMessage,
+  type PluginCommand,
+  type PluginResultMessage,
   type InteractionResponseCommand,
   type RunTaskCommand,
   type SendMessageCommand,
   type SnapshotPartialMessage,
 } from '../protocol.js';
-import type { OpcMaintenance } from '../adapters/opc-maintenance.js';
-import { scopeForOpcMethod } from '../adapters/opc-maintenance.js';
+import type { PluginRegistry } from '../plugins/types.js';
 import type { ServiceScope } from '../infra/service-token.js';
 import type { TaskHandle } from '../runner.js';
 import { createBridgeClient } from '../transport/bridge-client.js';
@@ -91,8 +89,8 @@ export interface SessionOptions {
   store: SessionStore;
   /** 入站附件 CAS 根目录 */
   artifactRootDir: string;
-  /** OPC 维护执行器；缺省不声明 device-maintenance 扩展 */
-  maintenance?: OpcMaintenance;
+  /** 已加载插件；缺省不声明任何插件 */
+  plugins?: PluginRegistry;
   log: SessionLog;
 }
 
@@ -146,58 +144,53 @@ export interface BridgeSession {
   };
 }
 
-async function dispatchExtension(
-  msg: ExtensionCommand,
+async function dispatchPlugin(
+  msg: PluginCommand,
   opts: SessionOptions,
   emitter: Emitter,
 ): Promise<void> {
-  const base = (): Omit<ExtensionResultMessage, 'ok'> => ({
-    type: 'extension_result',
-    extension: msg.extension,
-    extensionVersion: msg.extensionVersion,
-    extensionMethod: msg.extensionMethod,
+  const base = (): Omit<PluginResultMessage, 'ok'> => ({
+    type: 'plugin_result',
+    plugin: msg.plugin,
+    pluginVersion: msg.pluginVersion,
+    pluginMethod: msg.pluginMethod,
     requestId: msg.requestId,
   });
 
-  const maintenance = opts.maintenance;
-  if (!maintenance) {
+  const plugin = opts.plugins?.get(msg.plugin);
+  if (!plugin) {
     emitter.emit({
       ...base(),
       ok: false,
-      error: { code: 'extension_not_supported', message: '设备维护扩展未启用' },
+      error: { code: 'plugin_not_supported', message: '插件未启用' },
     });
     return;
   }
   if (
-    msg.extension !== maintenance.descriptor.id ||
-    msg.extensionVersion !== maintenance.descriptor.version ||
-    !maintenance.descriptor.methods.includes(msg.extensionMethod)
+    msg.pluginVersion !== plugin.descriptor.version ||
+    !plugin.descriptor.methods.includes(msg.pluginMethod)
   ) {
     emitter.emit({
       ...base(),
       ok: false,
-      error: { code: 'method_not_supported', message: `未启用的扩展方法：${msg.extensionMethod}` },
+      error: { code: 'method_not_supported', message: `插件未声明方法：${msg.pluginMethod}` },
     });
     return;
   }
 
-  const isForget = msg.extensionMethod === 'projects.forget';
-  const apply = msg.params?.['apply'] === true;
-  const scope = (isForget && !apply ? 'device:read' : scopeForOpcMethod(msg.extensionMethod)) as
-    | ServiceScope
-    | undefined;
+  const scope = plugin.descriptor.scopes?.[msg.pluginMethod] as ServiceScope | undefined;
   if (!scope) {
     emitter.emit({
       ...base(),
       ok: false,
-      error: { code: 'method_not_supported', message: `未启用的扩展方法：${msg.extensionMethod}` },
+      error: { code: 'method_not_supported', message: `插件未声明 scope：${msg.pluginMethod}` },
     });
     return;
   }
   const gate = authorizeService(
     msg,
-    'extension',
-    `extension:${msg.requestId}`,
+    'plugin',
+    `plugin:${msg.requestId}`,
     scope,
     opts.requireServiceToken,
   );
@@ -210,16 +203,24 @@ async function dispatchExtension(
     return;
   }
 
-  const outcome = await maintenance.handle(msg);
+  const grantedScopes =
+    gate.scopes ??
+    (opts.requireServiceToken ? [] : ['device:read', 'device:maintain']);
+  const outcome = await plugin.invoke(msg, {
+    requestedBy: msg.requestedBy,
+    purpose: msg.purpose,
+    grantedScopes,
+    timeoutMs: msg.timeoutMs ?? 300_000,
+  });
   writeAudit({
     at: new Date().toISOString(),
-    action: 'extension',
+    action: 'plugin',
     outcome: outcome.ok ? 'executed' : 'error',
-    taskId: `extension:${msg.requestId}`,
+    taskId: `plugin:${msg.requestId}`,
     requestedBy: msg.requestedBy,
     purpose: msg.purpose,
     reason: outcome.error?.message,
-    kind: msg.extensionMethod,
+    kind: msg.pluginMethod,
   });
   emitter.emit({
     ...base(),
@@ -308,9 +309,7 @@ export function createSession(opts: SessionOptions): BridgeSession {
   }
 
   const now = (): string => new Date().toISOString();
-  const capabilities = opts.maintenance
-    ? [...PROTOCOL_CAPABILITIES, DEVICE_MAINTENANCE_CAPABILITY]
-    : [...PROTOCOL_CAPABILITIES];
+  const capabilities = [...PROTOCOL_CAPABILITIES];
 
   const client = createBridgeClient({
     platformUrl: opts.platformUrl,
@@ -321,7 +320,7 @@ export function createSession(opts: SessionOptions): BridgeSession {
     cliVersion: opts.cliVersion,
     hostname: opts.hostname,
     capabilities,
-    ...(opts.maintenance ? { extensions: [opts.maintenance.descriptor] } : {}),
+    ...(opts.plugins && opts.plugins.size > 0 ? { plugins: opts.plugins.list() } : {}),
     capacity: { maxTasks: opts.maxConcurrent, maxQueued: opts.maxQueued },
     // 执行侧策略如实上报：平台据此决定能不能请求 full、要不要等交互
     execution: {
@@ -363,13 +362,13 @@ export function createSession(opts: SessionOptions): BridgeSession {
 
       const dispatchOpts = dispatchOptions(emitter);
 
-      if (msg.type === 'extension') {
-        void dispatchExtension(msg, opts, emitter).catch((error) => {
+      if (msg.type === 'plugin') {
+        void dispatchPlugin(msg, opts, emitter).catch((error) => {
           emitter?.emit({
-            type: 'extension_result',
-            extension: msg.extension,
-            extensionVersion: msg.extensionVersion,
-            extensionMethod: msg.extensionMethod,
+            type: 'plugin_result',
+            plugin: msg.plugin,
+            pluginVersion: msg.pluginVersion,
+            pluginMethod: msg.pluginMethod,
             requestId: msg.requestId,
             ok: false,
             error: { code: 'internal', message: (error as Error).message },
@@ -734,6 +733,7 @@ export function createSession(opts: SessionOptions): BridgeSession {
       idleTimers.clear();
       for (const resident of residentSessions.values()) resident.close();
       residentSessions.clear();
+      void opts.plugins?.close();
       client.close();
       opts.store.close();
     },

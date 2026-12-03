@@ -80,6 +80,11 @@ agent-bridge services list
 agent-bridge services rotate svc_9f1c2a --grace-hours=24   # 轮换：旧令牌宽限 24h
 agent-bridge services revoke svc_9f1c2a
 
+# 本地插件：先阅读包名/版本/入口/sha256 与风险警告，再用 --yes 批准
+agent-bridge plugins list
+agent-bridge plugins approve opc --yes
+agent-bridge plugins revoke opc
+
 # 持久授权账本（1.0）：只有 approval_ledger_enabled = true 时才会写入
 agent-bridge approvals list            # 加 --all 连已撤销的一起列出
 agent-bridge approvals revoke ap_7c31f0d2a4b8   # 撤销后该指纹不再自动批准
@@ -389,34 +394,37 @@ NODE_ENV = "production"
 bridge 不持有超出启动它的系统用户的任何权限，**不开放任何入站端口**：唯一会监听的只有授权期间短暂的
 `127.0.0.1` 回调，以及（在你**显式开启**之后）只绑 `127.0.0.1` 的本地控制面 —— 它不出网。
 
-### 设备维护扩展（默认关闭）
+### 插件（默认关闭）
 
-`device-maintenance` 是给非 LLM 设备维护操作使用的可选扩展信封。默认关闭；只有本地启用执行器后，
-bridge 才会在 `hello.extensions` 中声明。
+核心只定义通用插件协议。插件是本地 npm 包，自行定义方法、参数、结果、错误和文档；bridge 只加载
+本地显式配置且**显式批准**的插件。
 
 ```toml
-[maintenance]
-enabled = false
-max_concurrent = 1
-timeout_ms = 300000
-allow_apply_forget = false
+[plugins.opc]
+enabled = true
+package = "@opc/agent-bridge-plugin-opc"
+version = "0.1.0"
+protocol_version = 1
 
-[maintenance.opc]
+[plugins.opc.options]
 maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"
 pack_dir = "~/.agent-bridge/packs/opc-capabilities"
-node = "/usr/bin/node"
-
-# 过渡期兼容旧 opc-capabilities 安装：
-# package_dir = "~/.opc/current"
+allow_apply_forget = false
 ```
 
-启用后只暴露固定方法（`capabilities.status` / `capabilities.install` / `capabilities.rollback` /
-`projects.scan` / `projects.forget`），通过 `node <maintainer_dir>/dist/cli/opc-maintain.js` + 参数数组执行，不经过 shell。
-`scan` 代理到能力包；`forget` 由维护工具自行执行。
-读类方法使用 `device:read`，写类使用 `device:maintain`；`projects.forget apply` 还需要本地
-`allow_apply_forget = true`。启动时 bridge 会执行 `opc-maintain --version --json`，要求兼容
-contract v1 / pack schema v2；入口缺失或版本不兼容时不声明扩展。维护契约见 `opc-maintenance`，
-能力包由 `opc-capabilities` 构建。
+插件以独立 Node 子进程运行，拥有当前用户权限，可以读写文件、启动子进程。批准必须显式进行，并绑定
+包版本与入口 sha256：
+
+```bash
+agent-bridge plugins list
+agent-bridge plugins approve opc --yes   # 显示包名/版本/入口/sha256 与风险警告
+agent-bridge plugins revoke opc
+```
+
+已启用但未批准、或包版本/入口变化的插件会被跳过并记录警告，绝不自动批准。`hello.plugins` 只列出
+就绪插件；描述符声明 `id`、`version`、`protocolVersion`、`methods` 和每个方法的 `scopes`。
+bridge 校验 scope 后转发不透明的 `params` / `result`。WebSocket 使用 `plugin` / `plugin_result`，
+插件进程内部使用 stdio JSON。OPC 方法和契约属于插件包，不在本仓库。
 
 ## 架构
 
@@ -483,8 +491,8 @@ cli.ts → cli/（参数 · 渲染 · 帮助 · 分发）→ commands/（一个�
 
 | 方向          | 消息                                                                    |
 | ------------- | ----------------------------------------------------------------------- |
-| bridge → 平台 | `hello`、`agent_list`、`scan_progress`、`scan_result`、`task_log`、`task_status`、`task_step`、`task_message`、`task_artifact`、`task_snapshot`、`artifact_content`、`session_ack`、`message_ack`、`task_interaction_request`、`task_interaction_result`、`interaction_url`、`artifact_upload_ready`、`artifact_upload_chunk_ack`、`artifact_upload_result`、`artifact_download_ready`、`artifact_download_chunk`、`artifact_download_result`、`artifact_transfer_status`、`capacity_update`、`extension_result`、`pong` |
-| 平台 → bridge | `run_task`、`send_message`、`task_interaction_response`、`get_interaction_url`、`get_artifact`、`artifact_upload_start`、`artifact_upload_chunk`、`artifact_upload_complete`、`artifact_download_start`、`artifact_download_chunk_ack`、`artifact_transfer_status`、`artifact_transfer_abort`、`cancel_task`、`close_session`、`cancel_turn`、`get_task`、`scan`、`extension`、`ping` |
+| bridge → 平台 | `hello`、`agent_list`、`scan_progress`、`scan_result`、`task_log`、`task_status`、`task_step`、`task_message`、`task_artifact`、`task_snapshot`、`artifact_content`、`session_ack`、`message_ack`、`task_interaction_request`、`task_interaction_result`、`interaction_url`、`artifact_upload_ready`、`artifact_upload_chunk_ack`、`artifact_upload_result`、`artifact_download_ready`、`artifact_download_chunk`、`artifact_download_result`、`artifact_transfer_status`、`capacity_update`、`plugin_result`、`pong` |
+| 平台 → bridge | `run_task`、`send_message`、`task_interaction_response`、`get_interaction_url`、`get_artifact`、`artifact_upload_start`、`artifact_upload_chunk`、`artifact_upload_complete`、`artifact_download_start`、`artifact_download_chunk_ack`、`artifact_transfer_status`、`artifact_transfer_abort`、`cancel_task`、`close_session`、`cancel_turn`、`get_task`、`scan`、`plugin`、`ping` |
 
 ### 能力协商（hello.capabilities）
 
@@ -512,7 +520,7 @@ cli.ts → cli/（参数 · 渲染 · 帮助 · 分发）→ commands/（一个�
 | `permission-mode` | 支持 `run_task.permissionMode`（本机 `permission_policy` 仍可否决，不代表一定能给 full） |
 | `artifact-inline` | 支持 `get_artifact` 内联取回附件内容（超过 1 MB 回 `too_large`，改走分块下载） |
 | `approval-ledger` | 持久授权账本：交互里选「永久允许」可被记住（限 default 模式、指纹匹配、带过期），可用 `agent-bridge approvals revoke` 撤销 |
-| `device-maintenance` | 通用可选扩展信封（`extension` / `extension_result`）；只有本地启用维护执行器时才声明，具体方法见 `hello.extensions` |
+| `plugin-system` | 通用可选插件信封（`plugin` / `plugin_result`）；只有显式批准的本地插件才声明，具体方法与 scope 见 `hello.plugins` |
 
 ### 步骤流（task_step）
 

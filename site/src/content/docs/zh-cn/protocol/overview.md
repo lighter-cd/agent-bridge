@@ -52,6 +52,7 @@ sidebar:
 | `permission-mode` | 认得 `run_task.permissionMode`（本机 `permission_policy` 仍可拒绝） |
 | `artifact-inline` | `get_artifact` 可内联内容（超过 1 MB 回 `too_large`，改走分块下载） |
 | `approval-ledger` | 交互里的 `allow_always` 可被记住（仅 `default` 模式 + 指纹命中 + 有到期时间），并可用 `agent-bridge approvals revoke` 撤销 |
+| `plugin-system` | 通用 `plugin` / `plugin_result` 信封；只有显式批准的本地 npm 插件才会在 `hello.plugins` 中声明 |
 
 ## 凭据来源
 

@@ -95,6 +95,11 @@ agent-bridge services list
 agent-bridge services rotate svc_9f1c2a --grace-hours=24   # rotate: old token stays valid for 24h
 agent-bridge services revoke svc_9f1c2a
 
+# Local plugins: approve only after reading the package/version/entry/sha256 warning
+agent-bridge plugins list
+agent-bridge plugins approve opc --yes
+agent-bridge plugins revoke opc
+
 # Persistent approvals (1.0): only written when approval_ledger_enabled = true
 agent-bridge approvals list            # --all also shows revoked rows
 agent-bridge approvals revoke ap_7c31f0d2a4b8   # stop auto-approving that fingerprint
@@ -438,35 +443,40 @@ The bridge holds no privileges beyond the OS user that started it, and it opens 
 listeners are the short-lived `127.0.0.1` callback used during authorization and — if you explicitly enable it —
 the loopback control plane, which is bound to `127.0.0.1` and never reaches the network.
 
-### Device maintenance extension (opt-in)
+### Plugins (opt-in)
 
-`device-maintenance` is an optional extension envelope for non-LLM device operations. It is **off by default**;
-bridge only advertises it when a local executor is enabled.
+The core only defines a generic plugin protocol. A plugin is a local npm package that owns its own
+methods, params, results, errors and documentation. The bridge loads only explicitly configured and
+**explicitly approved** plugins.
 
 ```toml
-[maintenance]
-enabled = false
-max_concurrent = 1
-timeout_ms = 300000
-allow_apply_forget = false
+[plugins.opc]
+enabled = true
+package = "@opc/agent-bridge-plugin-opc"
+version = "0.1.0"
+protocol_version = 1
 
-[maintenance.opc]
+[plugins.opc.options]
 maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"
 pack_dir = "~/.agent-bridge/packs/opc-capabilities"
-node = "/usr/bin/node"
-
-# Transitional fallback for the legacy opc-capabilities installer:
-# package_dir = "~/.opc/current"
+allow_apply_forget = false
 ```
 
-When enabled, `hello.extensions` lists `opc` methods. Methods are fixed (`capabilities.status`,
-`capabilities.install`, `capabilities.rollback`, `projects.scan`, `projects.forget`), executed with
-`node <maintainer_dir>/dist/cli/opc-maintain.js` and argument arrays — never through a shell.
-`scan` proxies to the capability pack; `forget` runs inside the maintainer. Read methods use
-`device:read`; write methods use `device:maintain`; `projects.forget apply` additionally requires
-`allow_apply_forget = true`. At startup bridge runs `opc-maintain --version --json` and requires
-contract v1 / pack schema v2; incompatible or missing executables are not advertised. The
-maintenance contract lives in `opc-maintenance`; the capability pack is built by `opc-capabilities`.
+Plugins run as separate Node processes with the current user's permissions. They can read/write files
+and start child processes, so approval is explicit and bound to the package version and entry hash:
+
+```bash
+agent-bridge plugins list
+agent-bridge plugins approve opc --yes   # prints package/version/entry/sha256 and risk warning
+agent-bridge plugins revoke opc
+```
+
+If a plugin is enabled but not approved, or its package/entry changed, the bridge skips it and logs a
+warning; it never auto-approves. `hello.plugins` lists only ready plugins. Each descriptor declares
+`id`, `version`, `protocolVersion`, `methods` and per-method `scopes`; the bridge enforces the scope
+and forwards opaque `params`/`result`. Plugin execution uses `plugin` / `plugin_result` messages over
+the WebSocket, and stdio JSON inside the plugin process. OPC-specific methods and contracts live in
+the plugin package, not in this repository.
 
 ## Architecture
 
@@ -534,8 +544,8 @@ Protocol (JSON over one connection):
 
 | Direction         | Messages                                                                |
 | ----------------- | ----------------------------------------------------------------------- |
-| bridge → platform | `hello`, `agent_list`, `scan_progress`, `scan_result`, `task_log`, `task_status`, `task_step`, `task_message`, `task_artifact`, `task_snapshot`, `artifact_content`, `session_ack`, `message_ack`, `task_interaction_request`, `task_interaction_result`, `interaction_url`, `artifact_upload_ready`, `artifact_upload_chunk_ack`, `artifact_upload_result`, `artifact_download_ready`, `artifact_download_chunk`, `artifact_download_result`, `artifact_transfer_status`, `capacity_update`, `extension_result`, `pong` |
-| platform → bridge | `run_task`, `send_message`, `task_interaction_response`, `get_interaction_url`, `get_artifact`, `artifact_upload_start`, `artifact_upload_chunk`, `artifact_upload_complete`, `artifact_download_start`, `artifact_download_chunk_ack`, `artifact_transfer_status`, `artifact_transfer_abort`, `cancel_task`, `close_session`, `cancel_turn`, `get_task`, `scan`, `extension`, `ping` |
+| bridge → platform | `hello`, `agent_list`, `scan_progress`, `scan_result`, `task_log`, `task_status`, `task_step`, `task_message`, `task_artifact`, `task_snapshot`, `artifact_content`, `session_ack`, `message_ack`, `task_interaction_request`, `task_interaction_result`, `interaction_url`, `artifact_upload_ready`, `artifact_upload_chunk_ack`, `artifact_upload_result`, `artifact_download_ready`, `artifact_download_chunk`, `artifact_download_result`, `artifact_transfer_status`, `capacity_update`, `plugin_result`, `pong` |
+| platform → bridge | `run_task`, `send_message`, `task_interaction_response`, `get_interaction_url`, `get_artifact`, `artifact_upload_start`, `artifact_upload_chunk`, `artifact_upload_complete`, `artifact_download_start`, `artifact_download_chunk_ack`, `artifact_transfer_status`, `artifact_transfer_abort`, `cancel_task`, `close_session`, `cancel_turn`, `get_task`, `scan`, `plugin`, `ping` |
 
 ### Capability negotiation (`hello.capabilities`)
 
@@ -564,7 +574,7 @@ should degrade on this list rather than guessing from a CLI version:
 | `permission-mode` | `run_task.permissionMode` is understood (local `permission_policy` can still deny it) |
 | `artifact-inline` | `get_artifact` can inline artifact content (over 1 MB returns `too_large`; use chunked download) |
 | `approval-ledger` | Persistent approvals: an interactive "always allow" can be remembered (default mode, fingerprint match, expiry) and revoked with `agent-bridge approvals revoke` |
-| `device-maintenance` | Generic opt-in extension envelope (`extension` / `extension_result`), advertised only when a local maintenance executor is enabled. Concrete methods are listed in `hello.extensions`. |
+| `plugin-system` | Generic opt-in plugin envelope (`plugin` / `plugin_result`). Only explicitly approved local plugins are advertised; concrete methods and scopes are listed in `hello.plugins`. |
 
 ### Step stream (`task_step`)
 

@@ -13,12 +13,12 @@
 #### Scenario: 未启用插件
 
 - **WHEN** 配置中没有启用该插件
-- **THEN** `hello.extensions` 不声明它
-- **AND** 调用返回 `extension_not_supported`
+- **THEN** `hello.plugins` 不声明它
+- **AND** 调用返回 `plugin_not_supported`
 
 ### Requirement: 插件描述符声明方法与权限
 
-插件 SHALL 通过 `hello.extensions` 描述符声明 `id`、`version`、`protocolVersion`、`methods` 和每个方法的 `scopes`。
+插件 SHALL 通过 `hello.plugins` 描述符声明 `id`、`version`、`protocolVersion`、`methods` 和每个方法的 `scopes`。
 
 #### Scenario: 方法未声明
 
@@ -80,3 +80,25 @@
 - **WHEN** 设备仍使用旧 `[maintenance]` 配置
 - **THEN** 一个发布周期内自动转换为插件配置
 - **AND** 行为保持一致
+
+### Requirement: 插件必须显式批准
+
+核心 SHALL 要求本地用户显式批准插件后才能加载，并将批准绑定到包版本与入口 sha256。
+
+#### Scenario: 已启用但未批准
+
+- **WHEN** 插件 `enabled = true` 但 `approved` 不是 `true`
+- **THEN** 核心不加载该插件
+- **AND** 启动日志给出批准命令和风险警告
+
+#### Scenario: 包或入口变化
+
+- **WHEN** 已批准插件的版本或入口 sha256 与批准记录不一致
+- **THEN** 核心跳过该插件
+- **AND** 要求用户重新执行 `agent-bridge plugins approve <id> --yes`
+
+#### Scenario: 批准前的风险提示
+
+- **WHEN** 用户运行 `agent-bridge plugins approve <id> --yes`
+- **THEN** 输出包名、版本、入口路径、入口 sha256 和“以当前用户权限运行”的风险说明
+- **AND** 没有 `--yes` 时不写入批准

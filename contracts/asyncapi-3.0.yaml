@@ -54,23 +54,29 @@ channels:
               type: array
               description: |
                 可选能力清单，平台据此降级。当前取值：diff / service-token / queue /
-                scan-progress / cloud-events / capacity / task-step / task-message / task-snapshot / session-control / session-multi-turn / session-feed / task-interaction / elicitation-form / artifact-upload / artifact-download / interaction-url / permission-mode / artifact-inline / approval-ledger / device-maintenance。
+                scan-progress / cloud-events / capacity / task-step / task-message / task-snapshot / session-control / session-multi-turn / session-feed / task-interaction / elicitation-form / artifact-upload / artifact-download / interaction-url / permission-mode / artifact-inline / approval-ledger / plugin-system。
               items: { type: string }
-            extensions:
+            plugins:
               type: array
               description: |
-                可插拔扩展声明；只有本地显式启用的扩展才出现。平台不得调用未列出的扩展/方法。
-                旧平台忽略此字段。
+                可插拔插件声明；只有本地显式批准并启用的插件才出现。平台不得调用未列出的插件/方法。
               items:
                 type: object
-                required: [id, version, methods]
+                required: [id, version, protocolVersion, methods, scopes]
                 properties:
                   id: { type: string, examples: [opc] }
                   version: { type: integer, minimum: 1, examples: [1] }
+                  protocolVersion: { type: integer, minimum: 1, examples: [1] }
                   methods:
                     type: array
                     items: { type: string }
                     examples: ['capabilities.status', 'projects.scan']
+                  scopes:
+                    type: object
+                    additionalProperties: { type: string }
+                    examples:
+                      capabilities.status: device:read
+                      capabilities.install: device:maintain
             capacity:
               type: object
               description: 本次会话生效的调度额度（平台据此做有水位线的派发，而非靠 device_busy 试错）
@@ -585,17 +591,17 @@ channels:
             status: { type: string }
             errorCode: { type: string }
             at: { type: string, format: date-time }
-      extension_result:
-        name: extension_result
-        title: 设备维护扩展结果
+      plugin_result:
+        name: plugin_result
+        title: 插件执行结果
         payload:
           type: object
-          required: [type, extension, extensionVersion, extensionMethod, requestId, ok]
+          required: [type, plugin, pluginVersion, pluginMethod, requestId, ok]
           properties:
-            type: { type: string, const: extension_result }
-            extension: { type: string }
-            extensionVersion: { type: integer, minimum: 1 }
-            extensionMethod: { type: string }
+            type: { type: string, const: plugin_result }
+            plugin: { type: string }
+            pluginVersion: { type: integer, minimum: 1 }
+            pluginMethod: { type: string }
             requestId: { type: string }
             ok: { type: boolean }
             result: { type: object, additionalProperties: true }
@@ -890,17 +896,17 @@ channels:
           properties:
             type: { type: string, const: scan }
             requestId: { type: string, description: 会原样带回 scan_progress / scan_result }
-      extension:
-        name: extension
-        title: 设备维护扩展请求
+      plugin:
+        name: plugin
+        title: 插件请求
         payload:
           type: object
-          required: [type, extension, extensionVersion, extensionMethod, requestId]
+          required: [type, plugin, pluginVersion, pluginMethod, requestId]
           properties:
-            type: { type: string, const: extension }
-            extension: { type: string }
-            extensionVersion: { type: integer, minimum: 1 }
-            extensionMethod: { type: string }
+            type: { type: string, const: plugin }
+            plugin: { type: string }
+            pluginVersion: { type: integer, minimum: 1 }
+            pluginMethod: { type: string }
             requestId: { type: string }
             params: { type: object, additionalProperties: true }
             timeoutMs: { type: integer, minimum: 5000, maximum: 1800000 }
@@ -945,7 +951,7 @@ operations:
       - $ref: '#/channels/upstream/messages/artifact_download_chunk'
       - $ref: '#/channels/upstream/messages/artifact_download_result'
       - $ref: '#/channels/upstream/messages/artifact_transfer_status'
-      - $ref: '#/channels/upstream/messages/extension_result'
+      - $ref: '#/channels/upstream/messages/plugin_result'
       - $ref: '#/channels/upstream/messages/pong'
   onDownstream:
     title: 平台下发指令
@@ -969,7 +975,7 @@ operations:
       - $ref: '#/channels/downstream/messages/get_task'
       - $ref: '#/channels/downstream/messages/get_artifact'
       - $ref: '#/channels/downstream/messages/scan'
-      - $ref: '#/channels/downstream/messages/extension'
+      - $ref: '#/channels/downstream/messages/plugin'
       - $ref: '#/channels/downstream/messages/ping'
 components:
   schemas:

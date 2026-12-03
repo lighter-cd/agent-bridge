@@ -67,31 +67,31 @@ describe('assertServerMessage', () => {
     expect(() => assertServerMessage(null)).toThrow(ProtocolError);
   });
 
-  it('接受合法 extension，拒绝缺 requestId / 非法 params', () => {
+  it('接受合法 plugin，拒绝缺 requestId / 非法 params', () => {
     const ok = assertServerMessage({
-      type: 'extension',
-      extension: 'opc',
-      extensionVersion: 1,
-      extensionMethod: 'projects.scan',
+      type: 'plugin',
+      plugin: 'opc',
+      pluginVersion: 1,
+      pluginMethod: 'projects.scan',
       requestId: 'req_1',
       params: { roots: ['/tmp'] },
     });
-    expect(ok).toMatchObject({ type: 'extension', requestId: 'req_1' });
+    expect(ok).toMatchObject({ type: 'plugin', requestId: 'req_1' });
 
     expect(() =>
       assertServerMessage({
-        type: 'extension',
-        extension: 'opc',
-        extensionVersion: 1,
-        extensionMethod: 'projects.scan',
+        type: 'plugin',
+        plugin: 'opc',
+        pluginVersion: 1,
+        pluginMethod: 'projects.scan',
       }),
     ).toThrow(ProtocolError);
     expect(() =>
       assertServerMessage({
-        type: 'extension',
-        extension: 'opc',
-        extensionVersion: 1,
-        extensionMethod: 'projects.scan',
+        type: 'plugin',
+        plugin: 'opc',
+        pluginVersion: 1,
+        pluginMethod: 'projects.scan',
         requestId: 'req_2',
         params: [],
       }),

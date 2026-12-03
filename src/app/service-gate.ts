@@ -31,7 +31,7 @@ export function authorizeService(
     | 'task_interaction_response'
     | 'get_interaction_url'
     | 'get_artifact'
-    | 'extension',
+    | 'plugin',
   taskId: string,
   scope: ServiceScope,
   requireToken: boolean,

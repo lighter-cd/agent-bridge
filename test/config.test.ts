@@ -284,69 +284,79 @@ describe('配置原子保存与凭证清除', () => {
     expect(loadConfig()).not.toHaveProperty('boundAt');
   });
 
-  it('读取并保存 maintenance 配置', async () => {
+  it('读取并保存 plugins 配置', async () => {
+    const entryHash = 'a'.repeat(64);
     await writeFile(
       file,
       [
         'platformUrl = "https://platform.example.test"',
         `deviceId = "${DEVICE_ID}"`,
-        '[maintenance]',
+        '[plugins.opc]',
         'enabled = true',
-        'max_concurrent = 2',
+        'approved = true',
+        'approved_version = "0.1.0"',
+        `approved_entry_sha256 = "${entryHash}"`,
+        'package = "@opc/agent-bridge-plugin-opc"',
+        'version = "0.1.0"',
+        'protocol_version = 1',
+        'plugin_dir = "~/.agent-bridge/plugins"',
+        'node = "/usr/bin/node"',
         'timeout_ms = 120000',
-        'allow_apply_forget = true',
-        '[maintenance.opc]',
+        'max_concurrent = 2',
+        '[plugins.opc.options]',
         'maintainer_dir = "~/.agent-bridge/vendor/opc-maintenance"',
         'pack_dir = "~/.agent-bridge/packs/opc-capabilities"',
-        'package_dir = "~/.opc/current"',
-        'node = "/usr/bin/node"',
         '',
       ].join('\n'),
       'utf8',
     );
     const loaded = loadConfig();
-    expect(loaded?.maintenance).toMatchObject({
+    expect(loaded?.plugins?.['opc']).toMatchObject({
       enabled: true,
-      maxConcurrent: 2,
+      approved: true,
+      approvedVersion: '0.1.0',
+      approvedEntrySha256: entryHash,
+      package: '@opc/agent-bridge-plugin-opc',
+      version: '0.1.0',
+      protocolVersion: 1,
+      pluginDir: '~/.agent-bridge/plugins',
+      node: '/usr/bin/node',
       timeoutMs: 120000,
-      allowApplyForget: true,
-      opc: {
-        maintainerDir: '~/.agent-bridge/vendor/opc-maintenance',
-        packDir: '~/.agent-bridge/packs/opc-capabilities',
-        packageDir: '~/.opc/current',
-        node: '/usr/bin/node',
+      maxConcurrent: 2,
+      options: {
+        maintainer_dir: '~/.agent-bridge/vendor/opc-maintenance',
+        pack_dir: '~/.agent-bridge/packs/opc-capabilities',
       },
     });
 
     await saveConfig(
       boundConfig({
-        maintenance: {
-          enabled: true,
-          maxConcurrent: 1,
-          allowApplyForget: false,
+        plugins: {
           opc: {
-            maintainerDir: '/opt/opc-maintenance',
-            packDir: '/opt/opc-capabilities',
-            packageDir: '/opt/opc',
-            node: '/usr/bin/node',
+            enabled: true,
+            approved: true,
+            approvedVersion: '0.1.0',
+            approvedEntrySha256: entryHash,
+            package: '@opc/agent-bridge-plugin-opc',
+            version: '0.1.0',
+            protocolVersion: 1,
+            timeoutMs: 60_000,
+            options: { maintainer_dir: '/opt/opc-maintenance' },
           },
         },
       }),
     );
     const body = await readFile(file, 'utf8');
-    expect(body).toContain('[maintenance]');
-    expect(body).toContain('maintainer_dir = "/opt/opc-maintenance"');
-    expect(body).toContain('pack_dir = "/opt/opc-capabilities"');
-    expect(body).toContain('package_dir = "/opt/opc"');
-    expect(loadConfig()?.maintenance).toMatchObject({
+    expect(body).toContain('[plugins.opc]');
+    expect(body).toContain('approved = true');
+    expect(body).toContain('approved_entry_sha256 = "' + entryHash + '"');
+    expect(body).toContain('package = "@opc/agent-bridge-plugin-opc"');
+    expect(body).toContain('[plugins.opc.options]');
+    expect(loadConfig()?.plugins?.['opc']).toMatchObject({
       enabled: true,
-      maxConcurrent: 1,
-      allowApplyForget: false,
-      opc: {
-        maintainerDir: '/opt/opc-maintenance',
-        packDir: '/opt/opc-capabilities',
-        packageDir: '/opt/opc',
-      },
+      approved: true,
+      package: '@opc/agent-bridge-plugin-opc',
+      options: { maintainer_dir: '/opt/opc-maintenance' },
     });
   });
 

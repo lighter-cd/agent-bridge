@@ -46,7 +46,8 @@ import {
 import { SessionStore } from '../core/session-store.js';
 import { ensureDeviceIdentity } from '../infra/device-identity-store.js';
 import { withProfileLock } from '../infra/profile-lock.js';
-import { createOpcMaintenance } from '../adapters/opc-maintenance.js';
+import { createStdioPlugin, inspectPluginPackage } from '../plugins/stdio.js';
+import { PluginRegistry, type Plugin } from '../plugins/types.js';
 
 export interface BridgeBootstrap {
   session: BridgeSession;
@@ -170,40 +171,71 @@ export async function startBridge(flags: Flags, log: SessionLog): Promise<Bridge
   if (recovered > 0) {
     log('info', `[agent-bridge] 已恢复 ${recovered} 个上次中断的会话（未自动重放副作用）`);
   }
-  const maintenance =
-    saved?.maintenance?.enabled === true
-      ? (() => {
-          const maintainerDir = saved.maintenance?.opc?.maintainerDir;
-          const packageDir = saved.maintenance?.opc?.packageDir;
-          if (!maintainerDir && !packageDir) {
-            log(
-              'warn',
-              '[agent-bridge] maintenance.enabled=true 但缺少 maintenance.opc.maintainer_dir（或旧 package_dir），未声明设备维护扩展',
-            );
-            return undefined;
-          }
-          const executor = createOpcMaintenance({
-            ...(maintainerDir ? { maintainerDir } : {}),
-            ...(packageDir ? { packageDir } : {}),
-            ...(saved.maintenance?.opc?.packDir
-              ? { packDir: saved.maintenance.opc.packDir }
-              : {}),
-            ...(saved.maintenance?.opc?.node ? { node: saved.maintenance.opc.node } : {}),
-            ...(saved.maintenance?.maxConcurrent !== undefined
-              ? { maxConcurrent: saved.maintenance.maxConcurrent }
-              : {}),
-            ...(saved.maintenance?.timeoutMs !== undefined
-              ? { timeoutMs: saved.maintenance.timeoutMs }
-              : {}),
-            allowApplyForget: saved.maintenance?.allowApplyForget === true,
-            log: (line) => log('info', line),
-          });
-          if (!executor) {
-            log('warn', '[agent-bridge] OPC 维护执行器入口不完整，未声明设备维护扩展');
-          }
-          return executor ?? undefined;
-        })()
-      : undefined;
+  const plugins: Plugin[] = [];
+  for (const [id, pluginConfig] of Object.entries(saved?.plugins ?? {})) {
+    if (pluginConfig.enabled !== true || !pluginConfig.package) continue;
+    try {
+      const info = inspectPluginPackage({
+        id,
+        packageName: pluginConfig.package,
+        ...(pluginConfig.version ? { version: pluginConfig.version } : {}),
+        ...(pluginConfig.pluginDir ? { pluginDir: pluginConfig.pluginDir } : {}),
+      });
+      const packageVersion = info.manifest.version ?? 'unknown';
+      if (pluginConfig.approved !== true) {
+        log(
+          'warn',
+          `[agent-bridge] 插件 ${id} 已启用但尚未批准，已跳过。请阅读警告后执行：agent-bridge plugins approve ${id} --yes`,
+        );
+        continue;
+      }
+      if (
+        pluginConfig.approvedVersion !== packageVersion ||
+        pluginConfig.approvedEntrySha256 !== info.entrySha256
+      ) {
+        log(
+          'warn',
+          `[agent-bridge] 插件 ${id} 的包版本或入口已变化，旧批准失效，已跳过。请重新执行：agent-bridge plugins approve ${id} --yes`,
+        );
+        continue;
+      }
+      plugins.push(
+        createStdioPlugin({
+          id,
+          packageName: pluginConfig.package,
+          ...(pluginConfig.version ? { version: pluginConfig.version } : {}),
+          ...(pluginConfig.pluginDir ? { pluginDir: pluginConfig.pluginDir } : {}),
+          ...(pluginConfig.node ? { node: pluginConfig.node } : {}),
+          ...(pluginConfig.timeoutMs !== undefined ? { timeoutMs: pluginConfig.timeoutMs } : {}),
+          ...(pluginConfig.maxConcurrent !== undefined
+            ? { maxConcurrent: pluginConfig.maxConcurrent }
+            : {}),
+          options: pluginConfig.options ?? {},
+          bridgeVersion: version(),
+          log: (line) => log('info', line),
+        }),
+      );
+    } catch (error) {
+      log('warn', `[agent-bridge] 插件 ${id} 加载失败：${(error as Error).message}`);
+    }
+  }
+  const startedPlugins: Plugin[] = [];
+  for (const plugin of plugins) {
+    try {
+      await plugin.start?.();
+      startedPlugins.push(plugin);
+    } catch (error) {
+      log(
+        'warn',
+        `[agent-bridge] 插件 ${plugin.descriptor.id} 启动失败：${(error as Error).message}`,
+      );
+      void plugin.close?.();
+    }
+  }
+  const pluginRegistry = new PluginRegistry(startedPlugins);
+  if (pluginRegistry.size > 0) {
+    log('info', `[agent-bridge] 已加载插件：${pluginRegistry.list().map((item) => item.id).join(', ')}`);
+  }
   let session: BridgeSession;
   let refreshToken = saved?.refreshToken;
   const refresh = refreshToken
@@ -261,7 +293,7 @@ export async function startBridge(flags: Flags, log: SessionLog): Promise<Bridge
       registry: new TaskRegistry(),
       store,
       artifactRootDir: join(stateDir(), 'artifacts'),
-      ...(maintenance ? { maintenance } : {}),
+      ...(pluginRegistry.size > 0 ? { plugins: pluginRegistry } : {}),
       log,
     });
   } catch (error) {

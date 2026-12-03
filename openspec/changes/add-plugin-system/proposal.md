@@ -22,14 +22,14 @@
 
 ## What Changes
 
-- **把现有 `extension` / `extension_result` 信封固定为插件协议 v1**，不再为每个业务新增核心消息类型；
+- **把现有 `plugin` / `plugin_result` 信封固定为插件协议 v1**，不再为每个业务新增核心消息类型；
 - 新增通用插件宿主：
   - 从本地配置加载指定 npm 包；
   - 读取包内 `agentBridge` 清单；
   - 启动插件子进程并握手；
   - 转发 `method + params`，返回 `result / error`；
   - 插件崩溃、超时、重启、并发和消息大小由核心统一处理。
-- 扩展 `hello.extensions` 描述符，使插件可以声明：
+- 扩展 `hello.plugins` 描述符，使插件可以声明：
   - `id`、`version`、`protocolVersion`；
   - 方法列表；
   - 每个方法所需 scope（核心据此鉴权）。
@@ -49,18 +49,27 @@ protocol_version = 1
   - `src/adapters/opc-maintenance.ts`、`[maintenance.opc]`、OPC scope 映射移入插件包；
   - 核心不再导入 OPC 模块；
   - OPC 契约、测试、文档由插件包拥有。
-- 保持 wire 兼容：
-  - 继续使用 `extension` / `extension_result` 字段；
-  - `hello.extensions` 名称不变，新增可选字段；
-  - `opc_hub` 首期无需改协议，只需适配描述符新增的 scope 信息。
-- 新增插件包 `@opc/agent-bridge-plugin-opc`（仓库位置在设计中决定）。
+- **直接切换，无兼容期**：
+  - 核心改用 `plugin` / `plugin_result` 与 `hello.plugins`；
+  - 删除 `extension` / `extension_result` 和 `hello.extensions`；
+  - `opc_hub` 同批更新，不保留双栈。
+- 新增插件包 `@opc/agent-bridge-plugin-opc`，位于
+  `opc-maintenance/packages/agent-bridge-plugin-opc/`。
+
+### 插件批准
+
+插件默认不加载。用户必须：
+
+1. 安装 npm 包到本地插件目录；
+2. 在 `~/.agent-bridge/config.toml` 显式配置 `[plugins.<id>]`；
+3. 运行 `agent-bridge plugins approve <id> --yes`，阅读包名、版本、入口和权限警告；
+4. 批准绑定包版本与入口 sha256；包或入口变化后批准失效。
 
 本提案**不包含**：
 
 - 插件市场、远程安装、自动升级；
 - 非 Node 插件的完整支持；
-- 修改 `PROTOCOL_VERSION`；
-- 移除现有 OPC 行为；迁移在后续阶段完成。
+- 修改 `PROTOCOL_VERSION`。
 
 ## Impact
 
@@ -83,9 +92,9 @@ protocol_version = 1
 
 ### 兼容性
 
-- `extension` 字段保持不变；
+- `plugin` 字段保持不变；
 - 旧 OPC 行为在迁移期保留；
-- `hello.extensions` 旧字段保持，新增字段可选；
+- `hello.plugins` 旧字段保持，新增字段可选；
 - 未启用插件的设备行为不变。
 
 ### 安全

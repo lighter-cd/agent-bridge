@@ -103,7 +103,7 @@ for (const { name, text } of readmes) {
 }
 
 // ---------- 3. CLI 命令覆盖（对外命令清单固定，防止悄悄加/删命令） ----------
-const EXPECTED_CMDS = ['connect', 'serve', 'status', 'logout', 'services', 'daemon'];
+const EXPECTED_CMDS = ['connect', 'serve', 'status', 'logout', 'services', 'plugins', 'daemon'];
 for (const c of EXPECTED_CMDS) {
   // 既认 `cmd === 'x'`（老式 if 链），也认命令表里的 `'x': cmdX`
   const registered =

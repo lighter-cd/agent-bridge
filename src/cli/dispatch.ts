@@ -9,6 +9,7 @@ import { cmdApprovals } from '../commands/approvals.js';
 import { cmdConnect } from '../commands/connect.js';
 import { cmdDaemon } from '../commands/daemon.js';
 import { cmdLogout } from '../commands/logout.js';
+import { cmdPlugins } from '../commands/plugins.js';
 import { cmdServe } from '../commands/serve.js';
 import { cmdSessions } from '../commands/sessions.js';
 import { cmdServices } from '../commands/services.js';
@@ -26,6 +27,7 @@ export const COMMANDS: Record<string, CommandFn> = {
   serve: cmdServe,
   status: cmdStatus,
   logout: cmdLogout,
+  plugins: cmdPlugins,
   services: cmdServices,
   approvals: cmdApprovals,
   sessions: cmdSessions,
