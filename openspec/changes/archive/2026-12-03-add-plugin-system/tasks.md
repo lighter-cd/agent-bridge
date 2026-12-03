@@ -51,6 +51,6 @@
 
 ## 6. 归档
 
-- [ ] 6.1 规格合并到 `openspec/specs/plugin-system/spec.md`
-- [ ] 6.2 提案移入 `openspec/changes/archive/YYYY-MM-DD-add-plugin-system/`
-- [ ] 6.3 更新 `openspec/changes/README.md`
+- [x] 6.1 规格合并到 `openspec/specs/plugin-system/spec.md`
+- [x] 6.2 提案移入 `openspec/changes/archive/2026-12-03-add-plugin-system/`
+- [x] 6.3 更新 `openspec/changes/README.md`

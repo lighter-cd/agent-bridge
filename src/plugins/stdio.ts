@@ -350,6 +350,7 @@ export function createStdioPlugin(opts: StdioPluginOptions): Plugin {
   };
 
   return {
+    start,
     get descriptor(): PluginDescriptor {
       return (
         descriptor ?? {

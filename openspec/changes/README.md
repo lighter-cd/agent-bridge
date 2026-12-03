@@ -33,4 +33,4 @@ bash .harness/skills/openspec-workflow/scripts/validate-change.sh <change-id>
 | --- | --- | --- |
 | `2026-12-02-add-device-maintenance-extension` | 已归档 | 通用 `device-maintenance` 扩展信封与能力协商 |
 | `2026-12-02-add-opc-maintenance-adapter` | 已归档 | OPC 非 LLM 维护执行器、权限与配置 |
-| `add-plugin-system` | 已实施，待归档 | 通用 plugin 协议、批准机制、stdio 宿主与 OPC 插件包 |
+| `2026-12-03-add-plugin-system` | 已归档 | 通用 plugin 协议、批准机制、stdio 宿主与 OPC 插件包 |
